@@ -29,8 +29,14 @@ public:
     void toggleShortcuts();
     void handleEscape();
     void openFilePicker();
+    void scheduleOpenFilePicker();
     void openFromClipboard();
     void scheduleOpenFromClipboard();
+    void openTargetArgument(const QString &rawTarget, bool openPickerOnDir = true);
+    void setStartDirectory(const QString &dir);
+    QString pickerStartDirectory() const;
+
+    static QString resolveFallbackDirectory(const QString &cwd);
 
 protected:
     bool event(QEvent *event) override;
@@ -64,6 +70,8 @@ private:
     ToastPill *m_toast = nullptr;
 
     QVector<QShortcut *> m_singleKeyShortcuts;
+    QString m_startDirectory;
     bool m_destroying = false;
     bool m_pendingClipboardOpen = false;
+    bool m_pendingPickerOpen = false;
 };

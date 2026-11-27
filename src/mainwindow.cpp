@@ -39,7 +39,8 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
     : QWidget(parent),
       m_theme(theme),
       m_translator(translator),
-      m_filePicker(filePicker ? filePicker : new PortalFilePicker(this))
+      m_filePicker(filePicker ? filePicker : new PortalFilePicker(this)),
+      m_startDirectory(resolveFallbackDirectory(QDir::currentPath()))
 {
     setWindowTitle(QStringLiteral("omaread"));
     resize(1280, 840);
@@ -258,9 +259,94 @@ void MainWindow::handleEscape()
     QApplication::quit();
 }
 
+QString MainWindow::resolveFallbackDirectory(const QString &cwd)
+{
+    if (!cwd.isEmpty() && cwd != QLatin1String("/")) {
+        const QFileInfo info(cwd);
+        if (info.exists() && info.isDir())
+            return info.canonicalFilePath();
+    }
+    return QDir::homePath();
+}
+
+void MainWindow::setStartDirectory(const QString &dir)
+{
+    QString expanded = dir.trimmed();
+    if (expanded == QLatin1String("~"))
+        expanded = QDir::homePath();
+    else if (expanded.startsWith(QLatin1String("~/")))
+        expanded = QDir::homePath() + expanded.mid(1);
+
+    const QFileInfo info(expanded);
+    if (info.exists() && info.isDir())
+        m_startDirectory = info.canonicalFilePath();
+}
+
+QString MainWindow::pickerStartDirectory() const
+{
+    const QString docDir = m_doc.baseDirectory();
+    if (!docDir.isEmpty()) {
+        const QFileInfo info(docDir);
+        if (info.exists() && info.isDir())
+            return info.canonicalFilePath();
+    }
+    if (!m_startDirectory.isEmpty() && m_startDirectory != QLatin1String("/")) {
+        const QFileInfo info(m_startDirectory);
+        if (info.exists() && info.isDir())
+            return info.canonicalFilePath();
+    }
+    return QDir::homePath();
+}
+
 void MainWindow::openFilePicker()
 {
-    m_filePicker->openMarkdownFile(windowHandle(), m_doc.baseDirectory());
+    m_pendingPickerOpen = false;
+    m_filePicker->openMarkdownFile(windowHandle(), pickerStartDirectory());
+}
+
+void MainWindow::scheduleOpenFilePicker()
+{
+    m_pendingPickerOpen = true;
+    QTimer::singleShot(120, this, [this] {
+        if (!m_destroying && m_pendingPickerOpen && !m_doc.hasDocument())
+            openFilePicker();
+    });
+}
+
+void MainWindow::openTargetArgument(const QString &rawTarget, bool openPickerOnDir)
+{
+    QString expanded = rawTarget.trimmed();
+    if (expanded == QLatin1String("~"))
+        expanded = QDir::homePath();
+    else if (expanded.startsWith(QLatin1String("~/")))
+        expanded = QDir::homePath() + expanded.mid(1);
+
+    const QFileInfo info(expanded);
+    if (info.exists() && info.isDir()) {
+        setStartDirectory(info.canonicalFilePath());
+        if (openPickerOnDir)
+            scheduleOpenFilePicker();
+        return;
+    }
+
+    if (info.exists() && info.isFile()) {
+        m_doc.loadFile(info.absoluteFilePath());
+        return;
+    }
+
+    const QString ext = info.suffix().toLower();
+    const bool looksLikeMarkdownFile = !expanded.endsWith(QLatin1Char('/'))
+                                    && (ext == QLatin1String("md") || ext == QLatin1String("markdown")
+                                        || ext == QLatin1String("mkd") || ext == QLatin1String("txt"));
+    if (looksLikeMarkdownFile) {
+        m_doc.loadFile(expanded);
+        return;
+    }
+
+    // Missing directory: keep fallback m_startDirectory (cwd -> $HOME) and still
+    // open the picker if requested.
+    if (openPickerOnDir)
+        scheduleOpenFilePicker();
 }
 
 void MainWindow::copySelectionOrFocused()
@@ -403,8 +489,12 @@ void MainWindow::layoutOverlays()
 
 bool MainWindow::event(QEvent *event)
 {
-    if (event->type() == QEvent::WindowActivate && m_pendingClipboardOpen)
-        openFromClipboard();
+    if (event->type() == QEvent::WindowActivate) {
+        if (m_pendingClipboardOpen)
+            openFromClipboard();
+        else if (m_pendingPickerOpen && !m_doc.hasDocument())
+            openFilePicker();
+    }
     return QWidget::event(event);
 }
 

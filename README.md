@@ -55,6 +55,8 @@ Usage:
 
 ```sh
 omaread README.md
+omaread ~/Notes              # Open file picker directly in ~/Notes
+omaread ~/Notes --no-open    # Start in ~/Notes without opening picker immediately
 omaread --clipboard          # Open file path or Markdown from clipboard (Super+V / Ctrl+V)
 omaread --commonmark doc.md  # Collapse single newlines instead of hard breaks
 cat notes.md | omaread

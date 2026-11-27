@@ -34,9 +34,10 @@ public:
     explicit FakeFilePicker(QString nextPath, QObject *parent = nullptr)
         : FilePicker(parent), m_nextPath(std::move(nextPath)) {}
 
-    void openMarkdownFile(QWindow *, const QString &) override
+    void openMarkdownFile(QWindow *, const QString &startDirectory) override
     {
         ++openCalls;
+        lastStartDirectory = startDirectory;
         if (!m_nextPath.isEmpty())
             emit fileSelected(m_nextPath);
         else
@@ -44,6 +45,7 @@ public:
     }
 
     int openCalls = 0;
+    QString lastStartDirectory;
 
 private:
     QString m_nextPath;
@@ -458,6 +460,63 @@ private slots:
             QVERIFY(QTest::qWaitForWindowExposed(&focusedWin));
             focusedWin.toggleFind();
             QCOMPARE(focusedWin.findPill()->isVisible(), true);
+        }
+    }
+
+    void directoryArgumentAndStartDirectoryFallback()
+    {
+        QTemporaryDir themeDir;
+        QTemporaryDir targetDir;
+        QTemporaryDir nestedDir;
+        const QString nestedFile = nestedDir.filePath(QStringLiteral("doc.md"));
+        QVERIFY(writeFileBytes(nestedFile, "# Nested\n\nBody.\n"));
+
+        QCOMPARE(MainWindow::resolveFallbackDirectory(QStringLiteral("/")), QDir::homePath());
+        QCOMPARE(MainWindow::resolveFallbackDirectory(targetDir.path()),
+                 QFileInfo(targetDir.path()).canonicalFilePath());
+
+        Theme theme(themeDir.path());
+        Translator translator(themeDir.filePath(QStringLiteral("language")), QStringLiteral(":/i18n"));
+
+        // 1. Existing directory argument with auto-open enabled opens picker in that dir.
+        {
+            FakeFilePicker picker(QString{});
+            MainWindow win(theme, translator, &picker);
+            win.openTargetArgument(targetDir.path(), true);
+            win.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&win));
+            QTRY_COMPARE(picker.openCalls, 1);
+            QCOMPARE(picker.lastStartDirectory, QFileInfo(targetDir.path()).canonicalFilePath());
+        }
+
+        // 2. Existing directory argument with --no-open remembers dir without auto-opening picker.
+        {
+            FakeFilePicker picker(nestedFile);
+            MainWindow win(theme, translator, &picker);
+            win.openTargetArgument(targetDir.path(), false);
+            win.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&win));
+            QTest::qWait(160);
+            QCOMPARE(picker.openCalls, 0);
+            QCOMPARE(win.pickerStartDirectory(), QFileInfo(targetDir.path()).canonicalFilePath());
+
+            win.openFilePicker();
+            QCOMPARE(picker.openCalls, 1);
+            QCOMPARE(picker.lastStartDirectory, QFileInfo(targetDir.path()).canonicalFilePath());
+            // Once a file is loaded, picker prefers that file's directory.
+            QCOMPARE(win.pickerStartDirectory(), QFileInfo(nestedDir.path()).canonicalFilePath());
+        }
+
+        // 3. Non-existent directory falls back cleanly to cwd -> $HOME without failing.
+        {
+            FakeFilePicker picker(QString{});
+            MainWindow win(theme, translator, &picker);
+            const QString expectedFallback = MainWindow::resolveFallbackDirectory(QDir::currentPath());
+            win.openTargetArgument(targetDir.filePath(QStringLiteral("does-not-exist")), true);
+            win.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&win));
+            QTRY_COMPARE(picker.openCalls, 1);
+            QCOMPARE(picker.lastStartDirectory, expectedFallback);
         }
     }
 };

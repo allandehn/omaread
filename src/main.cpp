@@ -20,11 +20,12 @@ void printUsage()
 {
     std::fputs(
         "omaread 0.1.0 - Fast, minimal, theme-aware Omarchy Markdown viewer\n\n"
-        "Usage: omaread [options] [file]\n\n"
+        "Usage: omaread [options] [file|dir]\n\n"
         "Arguments:\n"
-        "  [file]                  Markdown file to open, or '-' to read from stdin\n\n"
+        "  [file|dir]              Markdown file or directory to open, or '-' for stdin\n\n"
         "Options:\n"
         "  -c, --clipboard         Open Markdown path or content from clipboard\n"
+        "  --no-open               Do not open the file picker when given a directory\n"
         "  --commonmark            Use CommonMark soft line breaks instead of hard breaks\n"
         "  --soft-wraps            Alias for --commonmark\n"
         "  -h, --help              Show this help and exit\n"
@@ -83,6 +84,9 @@ int main(int argc, char *argv[])
     const QCommandLineOption clipboardOpt(
         {QStringLiteral("c"), QStringLiteral("clipboard")},
         QStringLiteral("Open Markdown file path or content from clipboard"));
+    const QCommandLineOption noOpenOpt(
+        QStringLiteral("no-open"),
+        QStringLiteral("Do not open the file picker automatically when given a directory"));
     const QCommandLineOption commonmarkOpt(
         QStringLiteral("commonmark"),
         QStringLiteral("Use CommonMark soft line breaks instead of hard breaks"));
@@ -90,11 +94,12 @@ int main(int argc, char *argv[])
         QStringLiteral("soft-wraps"),
         QStringLiteral("Alias for --commonmark"));
     parser.addOption(clipboardOpt);
+    parser.addOption(noOpenOpt);
     parser.addOption(commonmarkOpt);
     parser.addOption(softWrapsOpt);
     parser.addPositionalArgument(QStringLiteral("file"),
-                                 QStringLiteral("Markdown file to open, or '-' to read from stdin"),
-                                 QStringLiteral("[file]"));
+                                 QStringLiteral("Markdown file or directory to open, or '-' for stdin"),
+                                 QStringLiteral("[file|dir]"));
     parser.process(app);
 
     Translator translator;
@@ -114,7 +119,7 @@ int main(int argc, char *argv[])
         if (!overflowed)
             window.documentController().loadStdin(data);
     } else if (!target.isEmpty()) {
-        window.documentController().loadFile(target);
+        window.openTargetArgument(target, !parser.isSet(noOpenOpt));
     } else if (parser.isSet(clipboardOpt)) {
         window.scheduleOpenFromClipboard();
     } else if (!isatty(STDIN_FILENO)) {
