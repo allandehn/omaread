@@ -37,6 +37,7 @@ struct DecoratedFrame {
     QColor barColor;
     QString language;
     QString rawCode;
+    QString rawMarkdown;
 };
 
 struct RenderedDocument {

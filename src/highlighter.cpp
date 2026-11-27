@@ -225,7 +225,7 @@ QString CodeHighlighter::resolveLanguageName(const QString &languageHint) const
         return {};
     }
     const auto def = resolveDefinition(repository(), trimmed);
-    return def.isValid() ? def.name() : trimmed;
+    return def.isValid() ? def.name() : QString();
 }
 
 QVector<HighlightedLine> CodeHighlighter::highlight(const QString &code, const QString &languageHint,

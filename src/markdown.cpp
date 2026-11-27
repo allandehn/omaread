@@ -107,6 +107,36 @@ QFont chooseMonoFont(const MarkdownRenderOptions &opts, double pointSize)
     return font;
 }
 
+QString buildRawCodeBlockMarkdown(const QString &rawCode, const QString &infoString, char fenceChar)
+{
+    QChar fenceCh = (fenceChar == '~') ? QLatin1Char('~') : QLatin1Char('`');
+    if (fenceCh == QLatin1Char('`') && infoString.contains(QLatin1Char('`')))
+        fenceCh = QLatin1Char('~');
+
+    int maxRun = 0;
+    int run = 0;
+    for (const QChar ch : rawCode) {
+        if (ch == fenceCh) {
+            ++run;
+            if (run > maxRun)
+                maxRun = run;
+        } else {
+            run = 0;
+        }
+    }
+    const QString fence(std::max(3, maxRun + 1), fenceCh);
+
+    QString out = fence;
+    out += infoString;
+    out += QLatin1Char('\n');
+    if (!rawCode.isEmpty()) {
+        out += rawCode;
+        out += QLatin1Char('\n');
+    }
+    out += fence;
+    return out;
+}
+
 struct ContainerState {
     bool atEmptyBlock = true;
     QTextFrame *frame = nullptr;
@@ -167,6 +197,8 @@ struct ParseContext {
     bool inCodeBlock = false;
     int blockquoteDepth = 0;
     QString codeLangHint;
+    QString codeInfoString;
+    char codeFenceChar = '`';
     QString codeBuffer;
 
     HeadingCapture heading;
@@ -491,6 +523,7 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
 
     case MD_BLOCK_CODE: {
         const auto *cd = static_cast<const MD_BLOCK_CODE_DETAIL *>(detail);
+        const QString infoString = attrToString(cd->info).trimmed();
         QString lang = attrToString(cd->lang).trimmed();
         if (const int sp = lang.indexOf(QLatin1Char(' ')); sp > 0)
             lang.truncate(sp);
@@ -499,6 +532,8 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
 
         ctx->inCodeBlock = true;
         ctx->codeLangHint = lang;
+        ctx->codeInfoString = infoString;
+        ctx->codeFenceChar = (cd->fence_char == '~') ? '~' : '`';
         ctx->codeBuffer.clear();
         break;
     }
@@ -750,6 +785,7 @@ int onLeaveBlock(MD_BLOCKTYPE type, void *, void *userdata)
         df.kind = DecoratedFrame::Kind::CodeBlock;
         df.language = displayLang;
         df.rawCode = rawCode;
+        df.rawMarkdown = buildRawCodeBlockMarkdown(rawCode, ctx->codeInfoString, ctx->codeFenceChar);
         ctx->frames.append(df);
 
         QTextCursor codeCursor = frame->firstCursorPosition();
@@ -1147,7 +1183,7 @@ RenderedDocument MarkdownRenderer::render(const QString &markdown, const ThemePa
         12.5 * zoom,
         11.0 * zoom,
         {}, {}, {}, {},
-        false, 0, {}, {},
+        false, 0, {}, {}, '`', {},
         {}, {},
         {}, {}, {}, {}, {},
         1

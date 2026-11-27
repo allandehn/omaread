@@ -27,6 +27,7 @@
   "Quit": "終了",
   "Copy": "コピー",
   "Copied": "コピー済み",
+  "Copied code": "コードをコピーしました",
   "Copied raw Markdown": "元の Markdown をコピーしました",
   "Copied selection": "選択範囲をコピーしました",
   "Markdown files": "Markdown ファイル",

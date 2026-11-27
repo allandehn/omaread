@@ -12,6 +12,10 @@ class DocumentController : public QObject {
 public:
     struct HistoryEntry {
         QString filePath;
+        QString markdown;
+        QString baseDirectory;
+        QString title;
+        bool isStdin = false;
         int scrollY = 0;
     };
 
@@ -31,7 +35,8 @@ public:
     bool loadFile(const QString &path, int currentScrollY = 0, bool pushHistory = true);
     bool loadStdin(const QByteArray &data);
     void loadMarkdownText(const QString &markdown, const QString &baseDirectory = {},
-                          const QString &title = {});
+                          const QString &title = {}, int currentScrollY = 0,
+                          bool pushHistory = true);
 
     bool goBack(int currentScrollY);
     bool goForward(int currentScrollY);
@@ -53,6 +58,7 @@ private:
     void armWatcher();
     void clearWatcher();
     bool readUtf8File(const QString &path, QString &outText, QString &outError) const;
+    bool restoreHistoryEntry(const HistoryEntry &target);
 
     bool m_hasDocument = false;
     bool m_isStdin = false;

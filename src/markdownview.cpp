@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QEasingCurve>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -13,12 +14,44 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QStyleOptionSlider>
+#include <QSvgRenderer>
 #include <QTextBlock>
 #include <QTextFrame>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
+
+namespace {
+
+void renderSvgIcon(QPainter &p, const QRectF &targetRect, const QString &svg)
+{
+    QSvgRenderer renderer(svg.toUtf8());
+    renderer.render(&p, targetRect);
+}
+
+QString copyPagesSvg(const QColor &stroke)
+{
+    return QStringLiteral(
+               "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' "
+               "stroke='%1' stroke-width='1.45' stroke-linecap='round' stroke-linejoin='round'>"
+               "<rect x='5.5' y='5.5' width='8' height='8' rx='1.5'/>"
+               "<path d='M3.5 10.5H3a1.5 1.5 0 0 1-1.5-1.5V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5'/>"
+               "</svg>")
+        .arg(stroke.name());
+}
+
+QString copiedCheckSvg(const QColor &stroke)
+{
+    return QStringLiteral(
+               "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' "
+               "stroke='%1' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'>"
+               "<path d='M3.2 8.5L6.5 11.8L12.8 4.8'/>"
+               "</svg>")
+        .arg(stroke.name());
+}
+
+} // namespace
 
 FadingScrollBar::FadingScrollBar(QWidget *parent)
     : QScrollBar(Qt::Vertical, parent)
@@ -197,8 +230,6 @@ MarkdownView::MarkdownView(QWidget *parent)
         viewport()->update();
         if (!m_suppressScrollReveal && m_scrollBar)
             m_scrollBar->reveal();
-        if (m_hoveredCodeFrame >= 0)
-            updateHoverCopyButton(viewport()->mapFromGlobal(QCursor::pos()));
     });
 
     connect(this, &QTextBrowser::anchorClicked, this, &MarkdownView::handleAnchorClick);
@@ -210,32 +241,25 @@ MarkdownView::MarkdownView(QWidget *parent)
         }
     });
 
-    m_copyButton = new QPushButton(m_copyLabel, viewport());
-    m_copyButton->setCursor(Qt::PointingHandCursor);
-    m_copyButton->setFocusPolicy(Qt::NoFocus);
-    m_copyButton->hide();
-    connect(m_copyButton, &QPushButton::clicked, this, [this] {
-        if (m_hoveredCodeFrame >= 0 && m_hoveredCodeFrame < m_frames.size()) {
-            const auto &df = m_frames.at(m_hoveredCodeFrame);
-            if (df.kind == DecoratedFrame::Kind::CodeBlock) {
-                QApplication::clipboard()->setText(df.rawCode);
-                m_copyButton->setText(m_copiedLabel);
-                m_copyButton->adjustSize();
-                m_copyResetTimer.start();
-                emit codeCopied();
-            }
-        }
-    });
     m_copyResetTimer.setSingleShot(true);
     m_copyResetTimer.setInterval(1200);
     connect(&m_copyResetTimer, &QTimer::timeout, this, [this] {
-        m_copyButton->setText(m_copyLabel);
-        m_copyButton->adjustSize();
-        updateHoverCopyButton(viewport()->mapFromGlobal(QCursor::pos()));
+        m_copiedCodeFrame = -1;
+        if (viewport())
+            viewport()->update();
     });
+
+    if (qApp)
+        qApp->installEventFilter(this);
 
     applyPaletteToWidget();
     updateViewportMargins();
+}
+
+MarkdownView::~MarkdownView()
+{
+    if (qApp)
+        qApp->removeEventFilter(this);
 }
 
 int MarkdownView::effectiveColumnWidth() const
@@ -270,29 +294,7 @@ void MarkdownView::applyPaletteToWidget()
     viewport()->setPalette(pal);
 
     updateScrollbarStyle();
-
-    const int pillRadius = std::min(4, m_radius);
-    m_copyButton->setStyleSheet(
-        QStringLiteral(
-            "QPushButton {"
-            "  background-color: %1;"
-            "  color: %2;"
-            "  border: 1px solid %3;"
-            "  border-radius: %4px;"
-            "  padding: 2px 8px;"
-            "  font-size: 11px;"
-            "}"
-            "QPushButton:hover {"
-            "  border-color: %5;"
-            "  color: %6;"
-            "}")
-            .arg(m_palette.overlayBackground.name(QColor::HexArgb),
-                 m_palette.darkForeground.name(),
-                 m_palette.border.name(),
-                 QString::number(pillRadius),
-                 m_palette.accent.name(),
-                 m_palette.brightForeground.name()));
-    m_copyButton->adjustSize();
+    viewport()->update();
 }
 
 void MarkdownView::updateScrollbarStyle()
@@ -333,16 +335,6 @@ void MarkdownView::setThemeState(const ThemePalette &palette, int radius)
         viewport()->update();
 }
 
-void MarkdownView::setUiStrings(const QString &copyLabel, const QString &copiedLabel)
-{
-    m_copyLabel = copyLabel;
-    m_copiedLabel = copiedLabel;
-    if (!m_copyResetTimer.isActive()) {
-        m_copyButton->setText(m_copyLabel);
-        m_copyButton->adjustSize();
-    }
-}
-
 void MarkdownView::setMarkdownContent(const QString &markdown, const QString &baseDirectory,
                                       bool preserveScroll, int targetScrollY)
 {
@@ -354,8 +346,10 @@ void MarkdownView::setMarkdownContent(const QString &markdown, const QString &ba
 void MarkdownView::rebuildDocument(bool preserveScroll, int targetScrollY)
 {
     const int prevScroll = currentScrollY();
-    m_hoveredCodeFrame = -1;
-    m_copyButton->hide();
+    m_hoveredCopyFrame = -1;
+    m_copiedCodeFrame = -1;
+    m_pressedCopyButton = false;
+    m_copyResetTimer.stop();
 
     MarkdownRenderOptions opts;
     opts.baseDirectory = m_baseDirectory;
@@ -659,36 +653,115 @@ void MarkdownView::resizeEvent(QResizeEvent *event)
     QTextBrowser::resizeEvent(event);
 }
 
+QRectF MarkdownView::codeFrameDocRect(const DecoratedFrame &df) const
+{
+    if (!document() || !df.frame)
+        return {};
+    const QTextFrameFormat ff = df.frame->frameFormat();
+    QRectF r = document()->documentLayout()->frameBoundingRect(df.frame);
+    r.adjust(0.0, ff.topMargin(), 0.0, -ff.bottomMargin());
+    r.setLeft(0.0);
+    r.setRight(viewport()->width() - 1.0);
+    return r;
+}
+
+QRectF MarkdownView::copyButtonDocRect(const QRectF &frameRect) const
+{
+    constexpr qreal kButtonW = 26.0;
+    constexpr qreal kButtonH = 22.0;
+    return QRectF(frameRect.right() - kButtonW - 8.0, frameRect.top() + 7.0, kButtonW, kButtonH);
+}
+
+QRect MarkdownView::copyButtonViewportRect(int codeBlockIndex) const
+{
+    if (codeBlockIndex < 0)
+        return {};
+    int seen = 0;
+    for (const auto &df : m_frames) {
+        if (df.kind != DecoratedFrame::Kind::CodeBlock)
+            continue;
+        if (seen == codeBlockIndex) {
+            const QRectF r = codeFrameDocRect(df);
+            if (!r.isValid())
+                return {};
+            const qreal scrollX = horizontalScrollBar()->value();
+            const qreal scrollY = verticalScrollBar()->value();
+            return copyButtonDocRect(r).translated(-scrollX, -scrollY).toAlignedRect();
+        }
+        ++seen;
+    }
+    return {};
+}
+
+int MarkdownView::copyButtonIndexAt(const QPoint &viewportPos) const
+{
+    if (!document())
+        return -1;
+    const QPointF docPos = QPointF(viewportPos)
+                         + QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value());
+    for (int i = 0; i < m_frames.size(); ++i) {
+        const auto &df = m_frames.at(i);
+        if (df.kind != DecoratedFrame::Kind::CodeBlock || !df.frame)
+            continue;
+        const QRectF frameRect = codeFrameDocRect(df);
+        if (!frameRect.isValid())
+            continue;
+        if (copyButtonDocRect(frameRect).contains(docPos))
+            return i;
+    }
+    return -1;
+}
+
+void MarkdownView::setShiftHeld(bool held)
+{
+    if (m_shiftHeld == held)
+        return;
+    m_shiftHeld = held;
+    if (viewport())
+        viewport()->update();
+}
+
+void MarkdownView::triggerCopyForFrame(int frameIndex, bool rawMarkdown)
+{
+    if (frameIndex < 0 || frameIndex >= m_frames.size())
+        return;
+    const auto &df = m_frames.at(frameIndex);
+    if (df.kind != DecoratedFrame::Kind::CodeBlock)
+        return;
+
+    const QString text = rawMarkdown ? df.rawMarkdown : df.rawCode;
+    QApplication::clipboard()->setText(text);
+    m_copiedCodeFrame = frameIndex;
+    m_copyResetTimer.start();
+    if (viewport())
+        viewport()->update();
+    emit codeCopied(rawMarkdown);
+}
+
 void MarkdownView::paintEvent(QPaintEvent *event)
 {
     QPainter p(viewport());
     p.fillRect(event->rect(), m_palette.background);
 
+    const qreal scrollX = horizontalScrollBar()->value();
+    const qreal scrollY = verticalScrollBar()->value();
+    const QRectF visibleDocRect = QRectF(event->rect()).translated(scrollX, scrollY).adjusted(-8, -8, 8, 8);
+    const int cardRadius = std::min(6, m_radius);
+
     if (document()) {
         p.save();
         p.setRenderHint(QPainter::Antialiasing, true);
-
-        const qreal scrollX = horizontalScrollBar()->value();
-        const qreal scrollY = verticalScrollBar()->value();
         p.translate(-scrollX, -scrollY);
 
-        const QRectF visibleDocRect = QRectF(event->rect()).translated(scrollX, scrollY).adjusted(-8, -8, 8, 8);
         auto *layout = document()->documentLayout();
-        const int cardRadius = std::min(6, m_radius);
 
         for (int i = 0; i < m_frames.size(); ++i) {
             const auto &df = m_frames.at(i);
             if (!df.frame)
                 continue;
-            const QTextFrameFormat ff = df.frame->frameFormat();
-            QRectF r = layout->frameBoundingRect(df.frame);
-            r.adjust(0.0, ff.topMargin(), 0.0, -ff.bottomMargin());
+            QRectF r = codeFrameDocRect(df);
             if (!r.isValid() || !r.intersects(visibleDocRect))
                 continue;
-
-            // Clamp width to viewport width so cards stay neatly aligned.
-            r.setLeft(0.0);
-            r.setRight(viewport()->width() - 1.0);
 
             if (df.kind == DecoratedFrame::Kind::CodeBlock) {
                 p.setPen(QPen(m_palette.border, 1.0));
@@ -697,21 +770,6 @@ void MarkdownView::paintEvent(QPaintEvent *event)
                     p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), cardRadius, cardRadius);
                 else
                     p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5));
-
-                if (!df.language.isEmpty() && m_hoveredCodeFrame != i) {
-                    QFont langFont = font();
-                    langFont.setPointSizeF(9.0);
-                    langFont.setWeight(QFont::Medium);
-                    p.setFont(langFont);
-                    const QFontMetrics fm(langFont);
-                    const int tw = fm.horizontalAdvance(df.language);
-                    const QRectF pillRect(r.right() - tw - 22.0, r.top() + 8.0, tw + 12.0, 18.0);
-                    p.setPen(Qt::NoPen);
-                    p.setBrush(m_palette.codeBackground);
-                    p.drawRect(pillRect);
-                    p.setPen(m_palette.darkForeground);
-                    p.drawText(pillRect, Qt::AlignCenter, df.language);
-                }
             } else {
                 const QColor tint = (df.kind == DecoratedFrame::Kind::Admonition)
                                         ? Theme::blend(m_palette.background, df.barColor, 0.06)
@@ -753,66 +811,105 @@ void MarkdownView::paintEvent(QPaintEvent *event)
 
     p.end();
     QTextBrowser::paintEvent(event);
-}
 
-void MarkdownView::updateHoverCopyButton(const QPoint &viewportPos)
-{
-    if (!document() || (QApplication::mouseButtons() != Qt::NoButton)) {
-        if (m_copyButton->isVisible())
-            m_copyButton->hide();
+    // Paint the always-visible copy icon and optional language label above code
+    // text so long first lines never draw over the controls.
+    if (!document())
         return;
-    }
 
-    const qreal scrollX = horizontalScrollBar()->value();
-    const qreal scrollY = verticalScrollBar()->value();
-    const QPointF docPos = QPointF(viewportPos) + QPointF(scrollX, scrollY);
-    auto *layout = document()->documentLayout();
+    QPainter overlay(viewport());
+    overlay.setRenderHint(QPainter::Antialiasing, true);
+    overlay.translate(-scrollX, -scrollY);
 
-    int matchedIndex = -1;
-    QRectF matchedViewportRect;
+    const int btnRadius = std::min(4, m_radius);
     for (int i = 0; i < m_frames.size(); ++i) {
         const auto &df = m_frames.at(i);
         if (df.kind != DecoratedFrame::Kind::CodeBlock || !df.frame)
             continue;
-        const QTextFrameFormat ff = df.frame->frameFormat();
-        QRectF r = layout->frameBoundingRect(df.frame);
-        r.adjust(0.0, ff.topMargin(), 0.0, -ff.bottomMargin());
-        r.setLeft(0.0);
-        r.setRight(viewport()->width() - 1.0);
-        if (r.contains(docPos)) {
-            matchedIndex = i;
-            matchedViewportRect = r.translated(-scrollX, -scrollY);
-            break;
+        const QRectF r = codeFrameDocRect(df);
+        if (!r.isValid() || !r.intersects(visibleDocRect))
+            continue;
+
+        const QRectF copyRect = copyButtonDocRect(r);
+        QRectF langRect;
+        if (!df.language.isEmpty()) {
+            QFont langFont = font();
+            langFont.setPointSizeF(9.0);
+            langFont.setWeight(QFont::Medium);
+            const QFontMetricsF fm(langFont);
+            const qreal lw = std::ceil(fm.horizontalAdvance(df.language)) + 8.0;
+            langRect = QRectF(copyRect.left() - 6.0 - lw, copyRect.top(), lw, copyRect.height());
+        }
+
+        const QRectF stripRect = (df.language.isEmpty() ? copyRect : langRect.united(copyRect))
+                                     .adjusted(-4.0, 0.0, 2.0, 0.0)
+                                     .intersected(r.adjusted(2.0, 2.0, -2.0, -2.0));
+        overlay.setPen(Qt::NoPen);
+        overlay.setBrush(m_palette.codeBackground);
+        overlay.drawRect(stripRect);
+
+        if (!df.language.isEmpty()) {
+            QFont langFont = font();
+            langFont.setPointSizeF(9.0);
+            langFont.setWeight(QFont::Medium);
+            overlay.setFont(langFont);
+            overlay.setPen(m_palette.darkForeground);
+            overlay.drawText(langRect, Qt::AlignCenter, df.language);
+        }
+
+        const bool isCopied = (m_copiedCodeFrame == i);
+        const bool isHovered = (m_hoveredCopyFrame == i);
+        const QRectF btnDraw = copyRect.adjusted(0.5, 0.5, -0.5, -0.5);
+
+        if (isCopied) {
+            overlay.setBrush(Theme::blend(m_palette.codeBackground, m_palette.green, 0.16));
+            overlay.setPen(QPen(m_palette.green, 1.0));
+            overlay.drawRoundedRect(btnDraw, btnRadius, btnRadius);
+            const QRectF iconRect(copyRect.center().x() - 7.0, copyRect.center().y() - 7.0, 14.0, 14.0);
+            renderSvgIcon(overlay, iconRect, copiedCheckSvg(m_palette.green));
+        } else if (m_shiftHeld) {
+            overlay.setBrush(Theme::blend(m_palette.codeBackground, m_palette.orange, isHovered ? 0.26 : 0.14));
+            overlay.setPen(QPen(isHovered ? m_palette.orange
+                                          : Theme::blend(m_palette.border, m_palette.orange, 0.55),
+                                1.0));
+            overlay.drawRoundedRect(btnDraw, btnRadius, btnRadius);
+            QFont mdFont = font();
+            mdFont.setPointSizeF(9.0);
+            mdFont.setWeight(QFont::Bold);
+            overlay.setFont(mdFont);
+            overlay.setPen(m_palette.orange);
+            overlay.drawText(copyRect, Qt::AlignCenter, QStringLiteral("md"));
+        } else {
+            if (isHovered) {
+                overlay.setBrush(m_palette.overlayBackground);
+                overlay.setPen(QPen(m_palette.accent, 1.0));
+                overlay.drawRoundedRect(btnDraw, btnRadius, btnRadius);
+            }
+            const QColor iconColor = isHovered
+                                         ? m_palette.brightForeground
+                                         : Theme::blend(m_palette.codeBackground, m_palette.darkForeground, 0.78);
+            const QRectF iconRect(copyRect.center().x() - 7.0, copyRect.center().y() - 7.0, 14.0, 14.0);
+            renderSvgIcon(overlay, iconRect, copyPagesSvg(iconColor));
         }
     }
-
-    if (matchedIndex < 0) {
-        m_hoveredCodeFrame = -1;
-        m_copyButton->hide();
-        return;
-    }
-
-    if (matchedIndex != m_hoveredCodeFrame) {
-        m_hoveredCodeFrame = matchedIndex;
-        m_copyResetTimer.stop();
-        m_copyButton->setText(m_copyLabel);
-        m_copyButton->adjustSize();
-    }
-
-    const int btnW = m_copyButton->width();
-    const int btnH = m_copyButton->height();
-    const int x = std::max(8, static_cast<int>(matchedViewportRect.right()) - btnW - 8);
-    const int minY = std::max(6, static_cast<int>(matchedViewportRect.top()) + 6);
-    const int maxY = std::max(minY, static_cast<int>(matchedViewportRect.bottom()) - btnH - 6);
-    const int y = std::clamp(6, minY, maxY);
-
-    m_copyButton->move(x, y);
-    if (!m_copyButton->isVisible())
-        m_copyButton->show();
 }
 
 bool MarkdownView::eventFilter(QObject *watched, QEvent *event)
 {
+    // qApp event filter receives events with watched == target object.
+    if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+        if (auto *w = qobject_cast<QWidget *>(watched); w && w->window() == window()) {
+            const auto *ke = static_cast<QKeyEvent *>(event);
+            if (ke->key() == Qt::Key_Shift)
+                setShiftHeld(event->type() == QEvent::KeyPress);
+            else
+                setShiftHeld(ke->modifiers() & Qt::ShiftModifier);
+        }
+    } else if (event->type() == QEvent::ApplicationDeactivate
+               || (event->type() == QEvent::WindowDeactivate && watched == window())) {
+        setShiftHeld(false);
+    }
+
     if (watched == viewport()) {
         if (event->type() == QEvent::Wheel) {
             auto *we = static_cast<QWheelEvent *>(event);
@@ -820,17 +917,62 @@ bool MarkdownView::eventFilter(QObject *watched, QEvent *event)
                 return handleWheelEvent(we);
         } else if (event->type() == QEvent::MouseMove) {
             auto *me = static_cast<QMouseEvent *>(event);
-            updateHoverCopyButton(me->position().toPoint());
+            setShiftHeld(me->modifiers() & Qt::ShiftModifier);
+            if (me->buttons() == Qt::NoButton) {
+                const int nextHover = copyButtonIndexAt(me->position().toPoint());
+                if (nextHover != m_hoveredCopyFrame) {
+                    const bool wasOverButton = (m_hoveredCopyFrame >= 0);
+                    m_hoveredCopyFrame = nextHover;
+                    if (m_hoveredCopyFrame >= 0)
+                        viewport()->setCursor(Qt::PointingHandCursor);
+                    else if (wasOverButton)
+                        viewport()->setCursor(Qt::IBeamCursor);
+                    viewport()->update();
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonPress) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::BackButton) {
+                emit navigateBackRequested();
+                return true;
+            }
+            if (me->button() == Qt::ForwardButton) {
+                emit navigateForwardRequested();
+                return true;
+            }
+            if (me->button() == Qt::LeftButton) {
+                const int idx = copyButtonIndexAt(me->position().toPoint());
+                if (idx >= 0) {
+                    m_pressedCopyButton = true;
+                    const bool rawMd = m_shiftHeld || (me->modifiers() & Qt::ShiftModifier);
+                    triggerCopyForFrame(idx, rawMd);
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton && m_pressedCopyButton) {
+                m_pressedCopyButton = false;
+                return true;
+            }
+        } else if (event->type() == QEvent::MouseButtonDblClick) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton && copyButtonIndexAt(me->position().toPoint()) >= 0)
+                return true;
         } else if (event->type() == QEvent::Leave) {
-            m_hoveredCodeFrame = -1;
-            m_copyButton->hide();
+            if (m_hoveredCopyFrame >= 0) {
+                m_hoveredCopyFrame = -1;
+                viewport()->setCursor(Qt::IBeamCursor);
+                viewport()->update();
+            }
             if (!m_lastHoveredLink.isEmpty()) {
                 m_lastHoveredLink.clear();
                 emit linkHoveredUrl(QString());
             }
         }
+        return QTextBrowser::eventFilter(watched, event);
     }
-    return QTextBrowser::eventFilter(watched, event);
+    return false;
 }
 
 QMouseEvent MarkdownView::remapMarginMouseEvent(const QMouseEvent *event) const
@@ -848,6 +990,16 @@ QMouseEvent MarkdownView::remapMarginMouseEvent(const QMouseEvent *event) const
 
 void MarkdownView::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::BackButton) {
+        emit navigateBackRequested();
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::ForwardButton) {
+        emit navigateForwardRequested();
+        event->accept();
+        return;
+    }
     if (!viewport()->geometry().contains(event->position().toPoint())) {
         QMouseEvent mapped = remapMarginMouseEvent(event);
         QTextBrowser::mousePressEvent(&mapped);
@@ -933,8 +1085,13 @@ void MarkdownView::wheelEvent(QWheelEvent *event)
 
 void MarkdownView::leaveEvent(QEvent *event)
 {
-    m_hoveredCodeFrame = -1;
-    m_copyButton->hide();
+    if (m_hoveredCopyFrame >= 0) {
+        m_hoveredCopyFrame = -1;
+        if (viewport()) {
+            viewport()->setCursor(Qt::IBeamCursor);
+            viewport()->update();
+        }
+    }
     if (!m_lastHoveredLink.isEmpty()) {
         m_lastHoveredLink.clear();
         emit linkHoveredUrl(QString());

@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QScrollBar>
@@ -96,6 +97,16 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
     connect(m_view, &MarkdownView::searchMatchesChanged, this, [this](int cur, int total) {
         m_findPill->setMatchState(cur, total);
         layoutOverlays();
+    });
+    connect(m_view, &MarkdownView::codeCopied, this, [this](bool rawMarkdown) {
+        m_toast->showMessage(rawMarkdown ? tr("Copied raw Markdown") : tr("Copied code"));
+        layoutOverlays();
+    });
+    connect(m_view, &MarkdownView::navigateBackRequested, this, [this] {
+        m_doc.goBack(m_view->currentScrollY());
+    });
+    connect(m_view, &MarkdownView::navigateForwardRequested, this, [this] {
+        m_doc.goForward(m_view->currentScrollY());
     });
 
     connect(m_findPill, &FindPill::queryChanged, m_view, &MarkdownView::setSearchQuery);
@@ -403,7 +414,7 @@ void MainWindow::openFromClipboard()
         return;
     }
 
-    m_doc.loadMarkdownText(text, {}, tr("Clipboard"));
+    m_doc.loadMarkdownText(text, {}, tr("Clipboard"), m_view->currentScrollY(), true);
     m_toast->showMessage(tr("Previewing clipboard Markdown"), 1600);
     layoutOverlays();
 }
@@ -463,7 +474,6 @@ void MainWindow::applyTranslations()
     m_emptyState->retranslate();
     m_findPill->retranslate();
     m_shortcutsOverlay->retranslate();
-    m_view->setUiStrings(tr("Copy"), tr("Copied"));
     layoutOverlays();
 }
 
@@ -502,6 +512,21 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     layoutOverlays();
+}
+
+void MainWindow::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::BackButton) {
+        m_doc.goBack(m_view->currentScrollY());
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::ForwardButton) {
+        m_doc.goForward(m_view->currentScrollY());
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
 }
 
 void MainWindow::wheelEvent(QWheelEvent *event)

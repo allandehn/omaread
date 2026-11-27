@@ -105,7 +105,7 @@ bool DocumentController::loadFile(const QString &path, int currentScrollY, bool 
         if (m_historyIndex + 1 < m_history.size())
             m_history.resize(m_historyIndex + 1);
         if (m_history.isEmpty() || m_history.last().filePath != absPath) {
-            m_history.append(HistoryEntry{absPath, 0});
+            m_history.append(HistoryEntry{absPath, {}, info.absolutePath(), info.fileName(), false, 0});
             m_historyIndex = m_history.size() - 1;
         }
     }
@@ -133,9 +133,6 @@ bool DocumentController::loadStdin(const QByteArray &data)
     }
 
     clearWatcher();
-    m_history.clear();
-    m_historyIndex = -1;
-
     m_hasDocument = true;
     m_isStdin = true;
     m_filePath.clear();
@@ -144,28 +141,84 @@ bool DocumentController::loadStdin(const QByteArray &data)
     m_rawMarkdown = QString::fromUtf8(data);
     m_errorMessage.clear();
 
+    m_history = {HistoryEntry{{}, m_rawMarkdown, {}, m_displayTitle, true, 0}};
+    m_historyIndex = 0;
+
     emit historyChanged();
     emit documentLoaded(0);
     return true;
 }
 
 void DocumentController::loadMarkdownText(const QString &markdown, const QString &baseDirectory,
-                                          const QString &title)
+                                          const QString &title, int currentScrollY, bool pushHistory)
 {
     clearWatcher();
-    m_history.clear();
-    m_historyIndex = -1;
+    const QString resolvedTitle = title.isEmpty() ? QStringLiteral("omaread") : title;
+
+    if (pushHistory) {
+        if (m_historyIndex >= 0 && m_historyIndex < m_history.size())
+            m_history[m_historyIndex].scrollY = currentScrollY;
+        if (m_historyIndex + 1 < m_history.size())
+            m_history.resize(m_historyIndex + 1);
+        const bool sameAsTop = !m_history.isEmpty()
+                            && m_history.last().filePath.isEmpty()
+                            && m_history.last().markdown == markdown
+                            && m_history.last().baseDirectory == baseDirectory
+                            && m_history.last().title == resolvedTitle;
+        if (!sameAsTop) {
+            m_history.append(HistoryEntry{{}, markdown, baseDirectory, resolvedTitle, false, 0});
+            m_historyIndex = m_history.size() - 1;
+        }
+    } else {
+        m_history = {HistoryEntry{{}, markdown, baseDirectory, resolvedTitle, false, 0}};
+        m_historyIndex = 0;
+    }
 
     m_hasDocument = true;
     m_isStdin = false;
     m_filePath.clear();
     m_baseDirectory = baseDirectory;
-    m_displayTitle = title.isEmpty() ? QStringLiteral("omaread") : title;
+    m_displayTitle = resolvedTitle;
     m_rawMarkdown = markdown;
     m_errorMessage.clear();
 
     emit historyChanged();
     emit documentLoaded(0);
+}
+
+bool DocumentController::restoreHistoryEntry(const HistoryEntry &target)
+{
+    if (!target.filePath.isEmpty()) {
+        QString content;
+        QString err;
+        if (!readUtf8File(target.filePath, content, err)) {
+            emit loadFailed(err);
+            return false;
+        }
+
+        const QFileInfo info(target.filePath);
+        m_hasDocument = true;
+        m_isStdin = false;
+        m_filePath = info.absoluteFilePath();
+        m_baseDirectory = info.absolutePath();
+        m_displayTitle = info.fileName();
+        m_rawMarkdown = content;
+        m_errorMessage.clear();
+        armWatcher();
+    } else {
+        clearWatcher();
+        m_hasDocument = true;
+        m_isStdin = target.isStdin;
+        m_filePath.clear();
+        m_baseDirectory = target.baseDirectory;
+        m_displayTitle = target.title;
+        m_rawMarkdown = target.markdown;
+        m_errorMessage.clear();
+    }
+
+    emit historyChanged();
+    emit documentLoaded(target.scrollY);
+    return true;
 }
 
 bool DocumentController::goBack(int currentScrollY)
@@ -175,28 +228,10 @@ bool DocumentController::goBack(int currentScrollY)
 
     m_history[m_historyIndex].scrollY = currentScrollY;
     --m_historyIndex;
-
-    const HistoryEntry &target = m_history.at(m_historyIndex);
-    QString content;
-    QString err;
-    if (!readUtf8File(target.filePath, content, err)) {
+    if (!restoreHistoryEntry(m_history.at(m_historyIndex))) {
         ++m_historyIndex;
-        emit loadFailed(err);
         return false;
     }
-
-    const QFileInfo info(target.filePath);
-    m_hasDocument = true;
-    m_isStdin = false;
-    m_filePath = info.absoluteFilePath();
-    m_baseDirectory = info.absolutePath();
-    m_displayTitle = info.fileName();
-    m_rawMarkdown = content;
-    m_errorMessage.clear();
-
-    armWatcher();
-    emit historyChanged();
-    emit documentLoaded(target.scrollY);
     return true;
 }
 
@@ -207,28 +242,10 @@ bool DocumentController::goForward(int currentScrollY)
 
     m_history[m_historyIndex].scrollY = currentScrollY;
     ++m_historyIndex;
-
-    const HistoryEntry &target = m_history.at(m_historyIndex);
-    QString content;
-    QString err;
-    if (!readUtf8File(target.filePath, content, err)) {
+    if (!restoreHistoryEntry(m_history.at(m_historyIndex))) {
         --m_historyIndex;
-        emit loadFailed(err);
         return false;
     }
-
-    const QFileInfo info(target.filePath);
-    m_hasDocument = true;
-    m_isStdin = false;
-    m_filePath = info.absoluteFilePath();
-    m_baseDirectory = info.absolutePath();
-    m_displayTitle = info.fileName();
-    m_rawMarkdown = content;
-    m_errorMessage.clear();
-
-    armWatcher();
-    emit historyChanged();
-    emit documentLoaded(target.scrollY);
     return true;
 }
 

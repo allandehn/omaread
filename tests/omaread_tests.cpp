@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFontInfo>
 #include <QImage>
+#include <QKeyEvent>
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QTemporaryDir>
@@ -141,6 +142,8 @@ private slots:
         QCOMPARE(hl.resolveLanguageName(QStringLiteral("rs")), QStringLiteral("Rust"));
         QCOMPARE(hl.resolveLanguageName(QStringLiteral("py")), QStringLiteral("Python"));
         QCOMPARE(hl.resolveLanguageName(QStringLiteral("sh")), QStringLiteral("Bash"));
+        QCOMPARE(hl.resolveLanguageName(QStringLiteral("text")), QString());
+        QCOMPARE(hl.resolveLanguageName(QStringLiteral("notalanguage")), QString());
 
         const ThemePalette dark = Theme::defaultPalette();
         const auto rustRuns = hl.highlight(
@@ -562,6 +565,95 @@ private slots:
         QTest::qWait(500);
         QVERIFY(view.scrollBarOpacity() > 0.9);
         QTRY_VERIFY_WITH_TIMEOUT(view.scrollBarOpacity() <= 0.01, 2000);
+    }
+
+    void codeBlockCopyShiftRawMarkdownAndMouseHistory()
+    {
+        QTemporaryDir dir;
+        const QString mdPath = dir.filePath(QStringLiteral("snippets.md"));
+        QString longMd = QStringLiteral("# Snippets\n\n");
+        for (int i = 0; i < 10; ++i)
+            longMd += QStringLiteral("Intro paragraph %1 with extra text so we can scroll before copying.\n\n").arg(i);
+        longMd += QStringLiteral(
+            "```python\nprint(\"hi\")\n```\n\n"
+            "```madeuplang\nplain text body\n```\n\n"
+            "````markdown\n```js\nconsole.log(1);\n```\n````\n");
+        QVERIFY(writeFileBytes(mdPath, longMd.toUtf8()));
+
+        // Also test MarkdownRenderer's per-block language & rawMarkdown output directly.
+        MarkdownRenderer renderer;
+        const RenderedDocument rendered = renderer.render(longMd, Theme::defaultPalette());
+        QCOMPARE(rendered.frames.size(), 3);
+        QCOMPARE(rendered.frames.at(0).language, QStringLiteral("Python"));
+        QCOMPARE(rendered.frames.at(0).rawCode, QStringLiteral("print(\"hi\")"));
+        QCOMPARE(rendered.frames.at(0).rawMarkdown, QStringLiteral("```python\nprint(\"hi\")\n```"));
+        QCOMPARE(rendered.frames.at(1).language, QString());
+        QCOMPARE(rendered.frames.at(2).language, QStringLiteral("Markdown"));
+        QCOMPARE(rendered.frames.at(2).rawMarkdown,
+                 QStringLiteral("````markdown\n```js\nconsole.log(1);\n```\n````"));
+
+        QTemporaryDir themeDir;
+        const QString langFile = dir.filePath(QStringLiteral("language"));
+        Theme theme(themeDir.path());
+        Translator translator(langFile, QStringLiteral(":/i18n"));
+        MainWindow win(theme, translator);
+        win.documentController().loadFile(mdPath);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+        MarkdownView *view = win.view();
+        QVERIFY(view != nullptr);
+        const int targetScroll = std::min(180, view->verticalScrollBar()->maximum());
+        view->setScrollY(targetScroll);
+        const int savedScroll = view->currentScrollY();
+
+        QSignalSpy copySpy(view, &MarkdownView::codeCopied);
+
+        // Normal click on the copy icon copies plain code (no fences).
+        const QRect copyRect = view->copyButtonViewportRect(0);
+        QVERIFY(copyRect.isValid());
+        const QPoint clickPos = copyRect.center();
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, clickPos);
+        QCOMPARE(copySpy.count(), 1);
+        QCOMPARE(copySpy.at(0).at(0).toBool(), false);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("print(\"hi\")"));
+
+        // Pressing Shift anywhere in the window flips Shift-held mode for all code blocks.
+        QTest::keyPress(view, Qt::Key_Shift);
+        QCOMPARE(view->isShiftHeld(), true);
+        QTest::keyRelease(view, Qt::Key_Shift);
+        QCOMPARE(view->isShiftHeld(), false);
+
+        // Shift+click copies the fenced raw Markdown code block.
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ShiftModifier, clickPos);
+        QCOMPARE(copySpy.count(), 2);
+        QCOMPARE(copySpy.at(1).at(0).toBool(), true);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("```python\nprint(\"hi\")\n```"));
+
+        // Pasting the copied Markdown opens it as a standalone clipboard preview and records history.
+        win.openFromClipboard();
+        QCOMPARE(win.documentController().displayTitle(), QStringLiteral("Clipboard"));
+        QCOMPARE(win.documentController().rawMarkdown(), QStringLiteral("```python\nprint(\"hi\")\n```"));
+        QVERIFY(win.documentController().canGoBack());
+
+        // Mouse Back button returns to the original document at its saved scroll position.
+        QMouseEvent backEvent(QEvent::MouseButtonPress,
+                              QPointF(view->viewport()->width() / 2.0, view->viewport()->height() / 2.0),
+                              view->viewport()->mapToGlobal(QPointF(view->viewport()->width() / 2.0, view->viewport()->height() / 2.0)),
+                              Qt::BackButton, Qt::BackButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &backEvent);
+        QCOMPARE(win.documentController().displayTitle(), QStringLiteral("snippets.md"));
+        QCOMPARE(view->currentScrollY(), savedScroll);
+        QVERIFY(win.documentController().canGoForward());
+
+        // Mouse Forward button returns to the Clipboard preview.
+        QMouseEvent fwdEvent(QEvent::MouseButtonPress,
+                             QPointF(view->viewport()->width() / 2.0, view->viewport()->height() / 2.0),
+                             view->viewport()->mapToGlobal(QPointF(view->viewport()->width() / 2.0, view->viewport()->height() / 2.0)),
+                             Qt::ForwardButton, Qt::ForwardButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &fwdEvent);
+        QCOMPARE(win.documentController().displayTitle(), QStringLiteral("Clipboard"));
+        QCOMPARE(win.documentController().rawMarkdown(), QStringLiteral("```python\nprint(\"hi\")\n```"));
     }
 };
 

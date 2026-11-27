@@ -3,7 +3,7 @@
 #include "markdown.h"
 #include "theme.h"
 
-#include <QPushButton>
+#include <QRect>
 #include <QScrollBar>
 #include <QTextBrowser>
 #include <QTimer>
@@ -54,11 +54,11 @@ public:
     static constexpr int kBaseColumnWidth = 760;
 
     explicit MarkdownView(QWidget *parent = nullptr);
+    ~MarkdownView() override;
 
     void setMarkdownContent(const QString &markdown, const QString &baseDirectory,
                             bool preserveScroll = false, int targetScrollY = -1);
     void setThemeState(const ThemePalette &palette, int radius);
-    void setUiStrings(const QString &copyLabel, const QString &copiedLabel);
 
     double zoomFactor() const { return m_zoomFactor; }
     void zoomIn();
@@ -73,6 +73,8 @@ public:
     int currentScrollY() const;
     void setScrollY(int y);
     qreal scrollBarOpacity() const;
+    bool isShiftHeld() const { return m_shiftHeld; }
+    QRect copyButtonViewportRect(int codeBlockIndex) const;
 
     void scrollLines(int lines);
     void scrollPages(int pages);
@@ -93,7 +95,9 @@ signals:
     void linkHoveredUrl(const QString &url);
     void linkActivatedUrl(const QUrl &url);
     void searchMatchesChanged(int currentOneBased, int totalCount);
-    void codeCopied();
+    void codeCopied(bool rawMarkdown);
+    void navigateBackRequested();
+    void navigateForwardRequested();
 
 protected:
     bool event(QEvent *event) override;
@@ -116,7 +120,11 @@ private:
     void smoothScrollTo(int targetY);
     void updateSearchHighlights();
     void scrollToCurrentMatch();
-    void updateHoverCopyButton(const QPoint &viewportPos);
+    QRectF codeFrameDocRect(const DecoratedFrame &df) const;
+    QRectF copyButtonDocRect(const QRectF &frameRect) const;
+    int copyButtonIndexAt(const QPoint &viewportPos) const;
+    void setShiftHeld(bool held);
+    void triggerCopyForFrame(int frameIndex, bool rawMarkdown);
     void handleAnchorClick(const QUrl &url);
     QMouseEvent remapMarginMouseEvent(const QMouseEvent *event) const;
 
@@ -141,10 +149,10 @@ private:
     FadingScrollBar *m_scrollBar = nullptr;
     bool m_suppressScrollReveal = false;
 
-    QPushButton *m_copyButton = nullptr;
     QTimer m_copyResetTimer;
-    int m_hoveredCodeFrame = -1;
-    QString m_copyLabel = QStringLiteral("Copy");
-    QString m_copiedLabel = QStringLiteral("Copied");
+    int m_hoveredCopyFrame = -1;
+    int m_copiedCodeFrame = -1;
+    bool m_shiftHeld = false;
+    bool m_pressedCopyButton = false;
     QString m_lastHoveredLink;
 };
