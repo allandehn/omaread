@@ -16,6 +16,7 @@ public:
         QString baseDirectory;
         QString title;
         bool isStdin = false;
+        bool isStartScreen = false;
         int scrollY = 0;
     };
 
@@ -47,6 +48,7 @@ public:
 signals:
     void documentLoaded(int restoreScrollY);
     void documentReloaded();
+    void returnedToStartScreen();
     void loadFailed(const QString &message);
     void historyChanged();
 

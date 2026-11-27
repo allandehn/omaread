@@ -80,6 +80,17 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
         m_view->setMarkdownContent(m_doc.rawMarkdown(), m_doc.baseDirectory(), true, -1);
     });
 
+    connect(&m_doc, &DocumentController::returnedToStartScreen, this, [this] {
+        m_findPill->hide();
+        m_view->clearSearch();
+        m_linkPreview->hide();
+        m_view->hide();
+        m_emptyState->show();
+        setWindowTitle(QStringLiteral("omaread"));
+        updateSingleKeyShortcutsEnabled();
+        setFocus();
+    });
+
     connect(&m_doc, &DocumentController::loadFailed, this, [this](const QString &message) {
         m_toast->showMessage(message, 2600);
         layoutOverlays();

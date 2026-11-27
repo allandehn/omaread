@@ -10,6 +10,7 @@
 #include <QCommandLineParser>
 #include <QFile>
 #include <QIcon>
+#include <QLoggingCategory>
 
 #include <cstdio>
 #include <cstring>
@@ -56,6 +57,9 @@ int main(int argc, char *argv[])
             return 0;
         }
     }
+
+    if (qEnvironmentVariableIsEmpty("QT_LOGGING_RULES"))
+        QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.services.warning=false"));
 
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("omaread"));

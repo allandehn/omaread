@@ -575,8 +575,7 @@ void EmptyStateWidget::refreshContent()
         tr("%1  Paste path or Markdown from clipboard")
             .arg(keySpan(QStringLiteral("Super + V")) + QStringLiteral(" / ")
                  + keySpan(QStringLiteral("Ctrl + V"))));
-    m_cliRow->setText(
-        tr("Run %1 from the command line to see more options").arg(codeSpan(QStringLiteral("omaread --help"))));
+    m_cliRow->setText(codeSpan(QStringLiteral("omaread --help")));
 
     QFont rowFont(sansFamily);
     rowFont.setPointSizeF(11.0);
@@ -691,28 +690,26 @@ void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
     const int btnRadius = std::min(6, std::max(3, m_radius));
     const QColor actionHover = Theme::blend(m_palette.background, m_palette.accent,
                                             m_palette.isDark ? 0.14 : 0.10);
-    const QColor cliHover = Theme::blend(m_palette.blockquoteBackground, m_palette.foreground, 0.05);
+    const QColor cardHover = Theme::blend(m_palette.blockquoteBackground, m_palette.foreground,
+                                          m_palette.isDark ? 0.09 : 0.07);
 
     m_stackContainer->setStyleSheet(
         QStringLiteral(
             "#EmptyOptionCard, #EmptyActionCard, #EmptyCliCard {"
             "  background-color: %1;"
             "  border: none;"
-            "  border-left: 3px solid %2;"
-            "  border-top-right-radius: %3px;"
-            "  border-bottom-right-radius: %3px;"
+            "  border-radius: %2px;"
             "}"
             "#EmptyActionCard:hover {"
-            "  background-color: %4;"
+            "  background-color: %3;"
             "}"
-            "#EmptyCliCard:hover {"
-            "  background-color: %5;"
+            "#EmptyOptionCard:hover, #EmptyCliCard:hover {"
+            "  background-color: %4;"
             "}")
             .arg(m_palette.blockquoteBackground.name(QColor::HexArgb),
-                 m_palette.accent.name(),
                  QString::number(cardRadius),
                  actionHover.name(QColor::HexArgb),
-                 cliHover.name(QColor::HexArgb)));
+                 cardHover.name(QColor::HexArgb)));
 
     refreshContent();
 

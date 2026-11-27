@@ -277,11 +277,23 @@ private slots:
         QVERIFY(writeFileBytes(docB, "# Doc B\n\nSecond.\n"));
 
         DocumentController doc;
+        QSignalSpy startSpy(&doc, &DocumentController::returnedToStartScreen);
         QVERIFY(doc.loadFile(docA));
         QCOMPARE(doc.displayTitle(), QStringLiteral("a.md"));
+        QVERIFY(doc.canGoBack());
+
+        QVERIFY(doc.goBack(50));
+        QCOMPARE(startSpy.count(), 1);
+        QCOMPARE(doc.hasDocument(), false);
         QVERIFY(!doc.canGoBack());
+        QVERIFY(doc.canGoForward());
 
         QSignalSpy reloadSpy(&doc, &DocumentController::documentReloaded);
+        QSignalSpy loadSpy(&doc, &DocumentController::documentLoaded);
+        QVERIFY(doc.goForward(0));
+        QCOMPARE(doc.displayTitle(), QStringLiteral("a.md"));
+        QCOMPARE(loadSpy.last().at(0).toInt(), 50);
+
         QSaveFile saver(docA);
         QVERIFY(saver.open(QIODevice::WriteOnly));
         saver.write("# Doc A\n\nAtomically updated.\n");
@@ -295,7 +307,6 @@ private slots:
         QVERIFY(doc.canGoBack());
         QVERIFY(!doc.canGoForward());
 
-        QSignalSpy loadSpy(&doc, &DocumentController::documentLoaded);
         QVERIFY(doc.goBack(120));
         QCOMPARE(doc.displayTitle(), QStringLiteral("a.md"));
         QCOMPARE(loadSpy.last().at(0).toInt(), 320);
@@ -308,6 +319,9 @@ private slots:
         QVERIFY(doc.loadStdin(QByteArray("# Piped\n\nFrom stdin.\n")));
         QCOMPARE(doc.isStdin(), true);
         QCOMPARE(doc.displayTitle(), QStringLiteral("stdin"));
+        QVERIFY(doc.canGoBack());
+        QVERIFY(doc.goBack(0));
+        QCOMPARE(doc.hasDocument(), false);
     }
 
     void centeredViewMarginsCopyAndFind()
@@ -441,7 +455,7 @@ private slots:
         win.handleEscape();
         QCOMPARE(win.shortcutsOverlay()->isVisible(), false);
 
-        // Start-screen rows share uniform font and skip dashes.
+        // Start-screen rows share uniform font, skip dashes, and CLI row shows only omaread --help.
         const auto rows = win.emptyState()->rowLabels();
         QCOMPARE(rows.size(), 4);
         for (QLabel *row : rows) {
@@ -449,6 +463,8 @@ private slots:
             QCOMPARE(row->font().pointSizeF(), rows.first()->font().pointSizeF());
             QVERIFY(!row->text().contains(QChar(0x2014)));
         }
+        QVERIFY(rows.last()->text().contains(QStringLiteral("omaread --help")));
+        QVERIFY(!rows.last()->text().contains(QStringLiteral("Run")));
 
         // Hovering CLI card reveals actual --help usage popup; Leave hides it.
         QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), false);
@@ -475,6 +491,22 @@ private slots:
         // Clicking the open blockquote card launches the file picker.
         QTest::mouseClick(win.emptyState()->openCard(), Qt::LeftButton);
         QCOMPARE(picker.openCalls, 1);
+        QCOMPARE(win.emptyState()->isVisible(), false);
+        QCOMPARE(win.view()->isVisible(), true);
+
+        // Mouse Back button returns from opened file to start screen ("screen 0"),
+        // and Mouse Forward returns to the file.
+        QMouseEvent backToStart(QEvent::MouseButtonPress, QPointF(20, 20),
+                                win.view()->viewport()->mapToGlobal(QPointF(20, 20)),
+                                Qt::BackButton, Qt::BackButton, Qt::NoModifier);
+        QApplication::sendEvent(win.view()->viewport(), &backToStart);
+        QCOMPARE(win.emptyState()->isVisible(), true);
+        QCOMPARE(win.view()->isVisible(), false);
+
+        QMouseEvent fwdFromStart(QEvent::MouseButtonPress, QPointF(20, 20),
+                                 win.emptyState()->mapToGlobal(QPointF(20, 20)),
+                                 Qt::ForwardButton, Qt::ForwardButton, Qt::NoModifier);
+        QApplication::sendEvent(win.emptyState(), &fwdFromStart);
         QCOMPARE(win.emptyState()->isVisible(), false);
         QCOMPARE(win.view()->isVisible(), true);
 

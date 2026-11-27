@@ -13,5 +13,8 @@ inline const char *omareadUsageText()
         "  --commonmark            Use CommonMark soft line breaks instead of hard breaks\n"
         "  --soft-wraps            Alias for --commonmark\n"
         "  -h, --help              Show this help and exit\n"
-        "  -v, --version           Show version information and exit\n";
+        "  -v, --version           Show version information and exit\n\n"
+        "Notes:\n"
+        "  Harmless qt.qpa.services portal warnings are muted by default;\n"
+        "  set QT_LOGGING_RULES to override Qt logging.\n";
 }

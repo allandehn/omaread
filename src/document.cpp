@@ -51,8 +51,19 @@ QString DocumentController::resolveClipboardFilePath(const QString &rawText)
     return {};
 }
 
+namespace {
+
+DocumentController::HistoryEntry startScreenEntry()
+{
+    return DocumentController::HistoryEntry{{}, {}, {}, {}, false, true, 0};
+}
+
+} // namespace
+
 DocumentController::DocumentController(QObject *parent)
-    : QObject(parent)
+    : QObject(parent),
+      m_history({startScreenEntry()}),
+      m_historyIndex(0)
 {
     m_reloadDebounce.setSingleShot(true);
     m_reloadDebounce.setInterval(70);
@@ -99,15 +110,19 @@ bool DocumentController::loadFile(const QString &path, int currentScrollY, bool 
         return false;
     }
 
+    const HistoryEntry entry{absPath, {}, info.absolutePath(), info.fileName(), false, false, 0};
     if (pushHistory) {
         if (m_historyIndex >= 0 && m_historyIndex < m_history.size())
             m_history[m_historyIndex].scrollY = currentScrollY;
         if (m_historyIndex + 1 < m_history.size())
             m_history.resize(m_historyIndex + 1);
-        if (m_history.isEmpty() || m_history.last().filePath != absPath) {
-            m_history.append(HistoryEntry{absPath, {}, info.absolutePath(), info.fileName(), false, 0});
+        if (m_history.isEmpty() || m_history.last().isStartScreen || m_history.last().filePath != absPath) {
+            m_history.append(entry);
             m_historyIndex = m_history.size() - 1;
         }
+    } else {
+        m_history = {startScreenEntry(), entry};
+        m_historyIndex = 1;
     }
 
     m_hasDocument = true;
@@ -141,8 +156,8 @@ bool DocumentController::loadStdin(const QByteArray &data)
     m_rawMarkdown = QString::fromUtf8(data);
     m_errorMessage.clear();
 
-    m_history = {HistoryEntry{{}, m_rawMarkdown, {}, m_displayTitle, true, 0}};
-    m_historyIndex = 0;
+    m_history = {startScreenEntry(), HistoryEntry{{}, m_rawMarkdown, {}, m_displayTitle, true, false, 0}};
+    m_historyIndex = 1;
 
     emit historyChanged();
     emit documentLoaded(0);
@@ -154,6 +169,7 @@ void DocumentController::loadMarkdownText(const QString &markdown, const QString
 {
     clearWatcher();
     const QString resolvedTitle = title.isEmpty() ? QStringLiteral("omaread") : title;
+    const HistoryEntry entry{{}, markdown, baseDirectory, resolvedTitle, false, false, 0};
 
     if (pushHistory) {
         if (m_historyIndex >= 0 && m_historyIndex < m_history.size())
@@ -161,17 +177,18 @@ void DocumentController::loadMarkdownText(const QString &markdown, const QString
         if (m_historyIndex + 1 < m_history.size())
             m_history.resize(m_historyIndex + 1);
         const bool sameAsTop = !m_history.isEmpty()
+                            && !m_history.last().isStartScreen
                             && m_history.last().filePath.isEmpty()
                             && m_history.last().markdown == markdown
                             && m_history.last().baseDirectory == baseDirectory
                             && m_history.last().title == resolvedTitle;
         if (!sameAsTop) {
-            m_history.append(HistoryEntry{{}, markdown, baseDirectory, resolvedTitle, false, 0});
+            m_history.append(entry);
             m_historyIndex = m_history.size() - 1;
         }
     } else {
-        m_history = {HistoryEntry{{}, markdown, baseDirectory, resolvedTitle, false, 0}};
-        m_historyIndex = 0;
+        m_history = {startScreenEntry(), entry};
+        m_historyIndex = 1;
     }
 
     m_hasDocument = true;
@@ -188,6 +205,20 @@ void DocumentController::loadMarkdownText(const QString &markdown, const QString
 
 bool DocumentController::restoreHistoryEntry(const HistoryEntry &target)
 {
+    if (target.isStartScreen) {
+        clearWatcher();
+        m_hasDocument = false;
+        m_isStdin = false;
+        m_filePath.clear();
+        m_baseDirectory.clear();
+        m_displayTitle.clear();
+        m_rawMarkdown.clear();
+        m_errorMessage.clear();
+        emit historyChanged();
+        emit returnedToStartScreen();
+        return true;
+    }
+
     if (!target.filePath.isEmpty()) {
         QString content;
         QString err;
