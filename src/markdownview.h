@@ -1,0 +1,103 @@
+#pragma once
+
+#include "markdown.h"
+#include "theme.h"
+
+#include <QPushButton>
+#include <QTextBrowser>
+#include <QTimer>
+#include <QVariantAnimation>
+#include <QVector>
+
+class MarkdownView : public QTextBrowser {
+    Q_OBJECT
+
+public:
+    static constexpr int kBaseColumnWidth = 760;
+
+    explicit MarkdownView(QWidget *parent = nullptr);
+
+    void setMarkdownContent(const QString &markdown, const QString &baseDirectory,
+                            bool preserveScroll = false, int targetScrollY = -1);
+    void setThemeState(const ThemePalette &palette, int radius);
+    void setUiStrings(const QString &copyLabel, const QString &copiedLabel);
+
+    double zoomFactor() const { return m_zoomFactor; }
+    void zoomIn();
+    void zoomOut();
+    void resetZoom();
+
+    int effectiveColumnWidth() const;
+    int sideMarginForWidth(int totalWidth) const;
+    int currentScrollY() const;
+    void setScrollY(int y);
+
+    void scrollLines(int lines);
+    void scrollPages(int pages);
+    void scrollToTopSmooth();
+    void scrollToBottomSmooth();
+
+    void setSearchQuery(const QString &query);
+    void findNext();
+    void findPrevious();
+    void clearSearch();
+    int matchCount() const { return m_matches.size(); }
+    int currentMatchIndex() const { return m_currentMatch; }
+
+    QString cleanSelectedText() const;
+
+signals:
+    void linkHoveredUrl(const QString &url);
+    void linkActivatedUrl(const QUrl &url);
+    void searchMatchesChanged(int currentOneBased, int totalCount);
+    void codeCopied();
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    QMimeData *createMimeDataFromSelection() const override;
+
+private:
+    void rebuildDocument(bool preserveScroll, int targetScrollY);
+    void updateViewportMargins();
+    void updateScrollbarStyle();
+    void applyPaletteToWidget();
+    void smoothScrollTo(int targetY);
+    void updateSearchHighlights();
+    void scrollToCurrentMatch();
+    void updateHoverCopyButton(const QPoint &viewportPos);
+    void handleAnchorClick(const QUrl &url);
+    QMouseEvent remapMarginMouseEvent(const QMouseEvent *event) const;
+
+    CodeHighlighter m_highlighter;
+    MarkdownRenderer m_renderer;
+    ThemePalette m_palette;
+    int m_radius = 0;
+    double m_zoomFactor = 1.0;
+
+    QString m_markdown;
+    QString m_baseDirectory;
+    QVector<DecoratedFrame> m_frames;
+    QHash<QString, int> m_headingAnchors;
+    QHash<QString, int> m_footnoteAnchors;
+
+    QString m_searchQuery;
+    QVector<QTextCursor> m_matches;
+    int m_currentMatch = -1;
+
+    QVariantAnimation m_scrollAnim;
+
+    QPushButton *m_copyButton = nullptr;
+    QTimer m_copyResetTimer;
+    int m_hoveredCodeFrame = -1;
+    QString m_copyLabel = QStringLiteral("Copy");
+    QString m_copiedLabel = QStringLiteral("Copied");
+    QString m_lastHoveredLink;
+};

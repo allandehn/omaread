@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Omaread
+Comment=Fast, minimal Markdown viewer
+Comment[da]=Hurtig, minimal Markdown-fremviser
+Comment[de]=Schneller, minimaler Markdown-Betrachter
+Comment[es]=Visor Markdown rápido y minimalista
+Comment[zh_CN]=快速极简的 Markdown 阅读器
+Comment[ja]=高速でミニマルな Markdown ビューア
+Exec=omaread %f
+Icon=omaread
+Terminal=false
+Categories=Utility;TextTools;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=omaread

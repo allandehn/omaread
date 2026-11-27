@@ -1,0 +1,387 @@
+#include <QApplication>
+#include <QClipboard>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QImage>
+#include <QSaveFile>
+#include <QTemporaryDir>
+#include <QTextTable>
+#include <QtTest>
+
+#include "document.h"
+#include "filepicker.h"
+#include "highlighter.h"
+#include "mainwindow.h"
+#include "markdown.h"
+#include "markdownview.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+bool writeFileBytes(const QString &path, const QByteArray &data)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+}
+
+class FakeFilePicker : public FilePicker {
+public:
+    explicit FakeFilePicker(QString nextPath, QObject *parent = nullptr)
+        : FilePicker(parent), m_nextPath(std::move(nextPath)) {}
+
+    void openMarkdownFile(QWindow *, const QString &) override
+    {
+        ++openCalls;
+        if (!m_nextPath.isEmpty())
+            emit fileSelected(m_nextPath);
+        else
+            emit cancelled();
+    }
+
+    int openCalls = 0;
+
+private:
+    QString m_nextPath;
+};
+
+} // namespace
+
+class OmareadTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void themeFallsBack()
+    {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.isDark(), true);
+        QCOMPARE(theme.accent(), QStringLiteral("#ffd60a"));
+        QCOMPARE(theme.accentForeground(), QStringLiteral("black"));
+        QCOMPARE(theme.palette().background, QColor(QStringLiteral("#1a1b26")));
+    }
+
+    void themeParsesDarkAndLightAndReloadsLive()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("theme")));
+        const QString colorsPath = dir.path() + QStringLiteral("/theme/colors.toml");
+
+        QVERIFY(writeFileBytes(colorsPath,
+            "mode = \"dark\"\n"
+            "accent = \"#7aa2f7\"\n"
+            "background = \"#1a1b26\"\n"
+            "foreground = \"#a9b1d6\"\n"
+            "magenta = \"#ad8ee6\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.isDark(), true);
+        QCOMPARE(theme.palette().accent, QColor(QStringLiteral("#7aa2f7")));
+        QCOMPARE(theme.palette().magenta, QColor(QStringLiteral("#ad8ee6")));
+
+        // Atomic write-and-rename simulating an Omarchy theme switch to light mode.
+        const QString tmpPath = dir.path() + QStringLiteral("/theme/colors.toml.tmp");
+        QVERIFY(writeFileBytes(tmpPath,
+            "mode = \"light\"\n"
+            "accent = \"#1e66f5\"\n"
+            "background = \"#eff1f5\"\n"
+            "foreground = \"#4c4f69\"\n"));
+        QFile::remove(colorsPath);
+        QVERIFY(QFile::rename(tmpPath, colorsPath));
+
+        QTRY_COMPARE(theme.isDark(), false);
+        QCOMPARE(theme.palette().accent, QColor(QStringLiteral("#1e66f5")));
+        QCOMPARE(theme.accentForeground(), QStringLiteral("white"));
+    }
+
+    void themeFollowsHyprlandRounding()
+    {
+        QTemporaryDir dir;
+        const QString response = dir.filePath(QStringLiteral("response.json"));
+        const QString command = dir.filePath(QStringLiteral("hyprctl"));
+        QVERIFY(writeFileBytes(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(writeFileBytes(response, "{\"int\":0}"));
+
+        Theme theme(dir.path(), nullptr, command);
+        QCOMPARE(theme.radius(), 0);
+        QVERIFY(writeFileBytes(response, "{\"int\":8}"));
+        QTRY_COMPARE(theme.radius(), 8);
+    }
+
+    void translatorFollowsLanguagesAndPlurals()
+    {
+        QTemporaryDir dir;
+        const QString langFile = dir.path() + QStringLiteral("/language");
+        Translator translator(langFile, QStringLiteral(":/i18n"));
+        QCOMPARE(translator.language(), QStringLiteral("en"));
+        QCOMPARE(translator.translate("Main", "%n matches", nullptr, 1), QStringLiteral("%n match"));
+        QCOMPARE(translator.translate("Main", "%n matches", nullptr, 3), QStringLiteral("%n matches"));
+
+        for (const QString &code : {QStringLiteral("da"), QStringLiteral("de"),
+                                    QStringLiteral("es"), QStringLiteral("zh-CN"),
+                                    QStringLiteral("ja")}) {
+            QVERIFY(writeFileBytes(langFile, code.toUtf8() + "\n"));
+            QTRY_COMPARE(translator.language(), code);
+            QVERIFY(!translator.translate("Main", "Keyboard Shortcuts").isEmpty());
+            QVERIFY(!translator.translate("Main", "Drop a Markdown file or press Ctrl+O").isEmpty());
+        }
+    }
+
+    void highlighterSupportsManyLanguagesAndThemes()
+    {
+        CodeHighlighter hl;
+        QVERIFY(hl.definitionCount() >= 200);
+        QCOMPARE(hl.resolveLanguageName(QStringLiteral("rs")), QStringLiteral("Rust"));
+        QCOMPARE(hl.resolveLanguageName(QStringLiteral("py")), QStringLiteral("Python"));
+        QCOMPARE(hl.resolveLanguageName(QStringLiteral("sh")), QStringLiteral("Bash"));
+
+        const ThemePalette dark = Theme::defaultPalette();
+        const auto rustRuns = hl.highlight(
+            QStringLiteral("fn main() {\n    let x = \"hello\"; // comment\n}"),
+            QStringLiteral("rust"), dark);
+        QCOMPARE(rustRuns.size(), 3);
+        QVERIFY(!rustRuns.at(0).isEmpty());
+        QVERIFY(!rustRuns.at(1).isEmpty());
+
+        bool sawStringColor = false;
+        bool sawCommentColor = false;
+        for (const auto &span : rustRuns.at(1)) {
+            if (span.color == dark.green)
+                sawStringColor = true;
+            if (span.color == dark.darkForeground && span.italic)
+                sawCommentColor = true;
+        }
+        QVERIFY(sawStringColor);
+        QVERIFY(sawCommentColor);
+
+        // Unknown language degrades gracefully without crashing.
+        const auto unknownRuns = hl.highlight(QStringLiteral("plain text"), QStringLiteral("madeup-lang-xyz"), dark);
+        QCOMPARE(unknownRuns.size(), 1);
+        QVERIFY(unknownRuns.at(0).isEmpty());
+    }
+
+    void markdownRendersGfmStructures()
+    {
+        QTemporaryDir dir;
+        QImage img(160, 80, QImage::Format_ARGB32);
+        img.fill(Qt::red);
+        QVERIFY(img.save(dir.filePath(QStringLiteral("shot.png"))));
+
+        const QString md = QStringLiteral(
+            "# Heading One\n\n"
+            "Paragraph with **bold**, *italic*, ~~strike~~, ==mark==, and `inline()`.\n\n"
+            "- [x] Done task\n"
+            "- [ ] Open task\n\n"
+            "> A thoughtful quote.\n\n"
+            "> [!NOTE]\n"
+            "> Admonition body.\n\n"
+            "| Key | Value |\n"
+            "| :--- | ---: |\n"
+            "| A | 42 |\n\n"
+            "```python\n"
+            "def greet(name):\n"
+            "    return f\"hi {name}\"\n"
+            "```\n\n"
+            "![Local Shot](./shot.png)\n\n"
+            "---\n");
+
+        MarkdownRenderer renderer;
+        MarkdownRenderOptions opts;
+        opts.baseDirectory = dir.path();
+        opts.maxImageWidth = 700;
+
+        const RenderedDocument rendered = renderer.render(md, Theme::defaultPalette(), opts);
+        QVERIFY(rendered.document != nullptr);
+        QVERIFY(rendered.headingAnchors.contains(QStringLiteral("heading-one")));
+        QVERIFY(rendered.frames.size() >= 3); // quote + admonition + code block
+
+        const QString plain = rendered.document->toPlainText();
+        QVERIFY(plain.contains(QStringLiteral("Heading One")));
+        QVERIFY(plain.contains(QStringLiteral("☑\uFE0E Done task")));
+        QVERIFY(plain.contains(QStringLiteral("☐\uFE0E Open task")));
+        QVERIFY(plain.contains(QStringLiteral("def greet(name):")));
+        QVERIFY(rendered.securityWarnings.isEmpty());
+    }
+
+    void markdownSecurityHardeningBlocksUnsafePayloads()
+    {
+        QTemporaryDir dir;
+        QTemporaryDir outsideDir;
+        QImage secretImg(32, 32, QImage::Format_ARGB32);
+        secretImg.fill(Qt::blue);
+        QVERIFY(secretImg.save(outsideDir.filePath(QStringLiteral("secret.png"))));
+
+        const QString relTraversal = QDir(dir.path()).relativeFilePath(outsideDir.filePath(QStringLiteral("secret.png")));
+
+        const QString hostileMd = QStringLiteral(
+            "<script>alert(1)</script>\n\n"
+            "<img src=\"https://evil.example/pixel.png\" />\n\n"
+            "Inline <iframe src=\"http://evil.example\"></iframe> text.\n\n"
+            "[Bad JS](javascript:alert(1)) and [Bad File](file:///bin/sh) and [Good](https://omarchy.org)\n\n"
+            "![Remote](https://evil.example/tracker.png)\n\n"
+            "![Traversal](") + relTraversal + QStringLiteral(")\n");
+
+        MarkdownRenderer renderer;
+        MarkdownRenderOptions opts;
+        opts.baseDirectory = dir.path();
+        const RenderedDocument rendered = renderer.render(hostileMd, Theme::defaultPalette(), opts);
+
+        const QString plain = rendered.document->toPlainText();
+        QVERIFY(!plain.contains(QStringLiteral("<script>")));
+        QVERIFY(!plain.contains(QStringLiteral("<iframe")));
+        QVERIFY(plain.contains(QStringLiteral("[Remote]")));
+        QVERIFY(plain.contains(QStringLiteral("[Traversal]")));
+        QVERIFY(rendered.securityWarnings.size() >= 4);
+
+        // Verify unsafe links do not become clickable anchors while https link does.
+        int anchorCount = 0;
+        QString onlyHref;
+        for (QTextBlock b = rendered.document->begin(); b.isValid(); b = b.next()) {
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                if (frag.isValid() && frag.charFormat().isAnchor()) {
+                    ++anchorCount;
+                    onlyHref = frag.charFormat().anchorHref();
+                }
+            }
+        }
+        QCOMPARE(anchorCount, 1);
+        QCOMPARE(onlyHref, QStringLiteral("https://omarchy.org"));
+
+        // Pathological deeply nested brackets must finish rapidly without backtracking hangs.
+        const QString nested = QString(5000, QLatin1Char('[')) + QStringLiteral("text") + QString(5000, QLatin1Char(']'));
+        QElapsedTimer timer;
+        timer.start();
+        const RenderedDocument stress = renderer.render(nested, Theme::defaultPalette(), opts);
+        QVERIFY(stress.document != nullptr);
+        QVERIFY(timer.elapsed() < 250);
+    }
+
+    void documentControllerReloadsAtomicallyAndTracksHistory()
+    {
+        QTemporaryDir dir;
+        const QString docA = dir.filePath(QStringLiteral("a.md"));
+        const QString docB = dir.filePath(QStringLiteral("b.md"));
+        QVERIFY(writeFileBytes(docA, "# Doc A\n\nInitial.\n"));
+        QVERIFY(writeFileBytes(docB, "# Doc B\n\nSecond.\n"));
+
+        DocumentController doc;
+        QVERIFY(doc.loadFile(docA));
+        QCOMPARE(doc.displayTitle(), QStringLiteral("a.md"));
+        QVERIFY(!doc.canGoBack());
+
+        QSignalSpy reloadSpy(&doc, &DocumentController::documentReloaded);
+        QSaveFile saver(docA);
+        QVERIFY(saver.open(QIODevice::WriteOnly));
+        saver.write("# Doc A\n\nAtomically updated.\n");
+        QVERIFY(saver.commit());
+
+        QTRY_COMPARE(reloadSpy.count(), 1);
+        QVERIFY(doc.rawMarkdown().contains(QStringLiteral("Atomically updated.")));
+
+        QVERIFY(doc.loadFile(docB, 320, true));
+        QCOMPARE(doc.displayTitle(), QStringLiteral("b.md"));
+        QVERIFY(doc.canGoBack());
+        QVERIFY(!doc.canGoForward());
+
+        QSignalSpy loadSpy(&doc, &DocumentController::documentLoaded);
+        QVERIFY(doc.goBack(120));
+        QCOMPARE(doc.displayTitle(), QStringLiteral("a.md"));
+        QCOMPARE(loadSpy.last().at(0).toInt(), 320);
+        QVERIFY(doc.canGoForward());
+
+        QVERIFY(doc.goForward(0));
+        QCOMPARE(doc.displayTitle(), QStringLiteral("b.md"));
+        QCOMPARE(loadSpy.last().at(0).toInt(), 120);
+
+        QVERIFY(doc.loadStdin(QByteArray("# Piped\n\nFrom stdin.\n")));
+        QCOMPARE(doc.isStdin(), true);
+        QCOMPARE(doc.displayTitle(), QStringLiteral("stdin"));
+    }
+
+    void centeredViewMarginsCopyAndFind()
+    {
+        MarkdownView view;
+        view.resize(1440, 900);
+        QCOMPARE(view.effectiveColumnWidth(), 760);
+        QCOMPARE(view.sideMarginForWidth(1440), (1440 - 760) / 2);
+        QCOMPARE(view.sideMarginForWidth(640), 36);
+        QCOMPARE(view.sideMarginForWidth(480), 20);
+
+        view.setMarkdownContent(
+            QStringLiteral("# Title\n\nAlpha beta alpha.\n\n```cpp\nint x = 1;\nint y = 2;\n```\n"),
+            {});
+
+        // Clean selection copy replaces QChar::ParagraphSeparator with '\n'.
+        view.selectAll();
+        const QString copied = view.cleanSelectedText();
+        QVERIFY(!copied.contains(QChar::ParagraphSeparator));
+        QVERIFY(copied.contains(QStringLiteral("int x = 1;\nint y = 2;")));
+
+        // Find highlights & cycling.
+        QSignalSpy matchSpy(&view, &MarkdownView::searchMatchesChanged);
+        view.setSearchQuery(QStringLiteral("alpha"));
+        QCOMPARE(view.matchCount(), 2);
+        QCOMPARE(view.currentMatchIndex(), 0);
+        view.findNext();
+        QCOMPARE(view.currentMatchIndex(), 1);
+        view.findPrevious();
+        QCOMPARE(view.currentMatchIndex(), 0);
+        QVERIFY(matchSpy.count() >= 3);
+    }
+
+    void mainWindowShortcutsAndFakePicker()
+    {
+        QTemporaryDir themeDir;
+        QTemporaryDir docDir;
+        const QString langFile = docDir.filePath(QStringLiteral("language"));
+        const QString mdPath = docDir.filePath(QStringLiteral("sample.md"));
+        QVERIFY(writeFileBytes(mdPath, "# Hello\n\nSearchable line with j and k.\n"));
+
+        Theme theme(themeDir.path());
+        Translator translator(langFile, QStringLiteral(":/i18n"));
+        FakeFilePicker picker(mdPath);
+        MainWindow win(theme, translator, &picker);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+        QCOMPARE(win.emptyState()->isVisible(), true);
+        win.openFilePicker();
+        QCOMPARE(picker.openCalls, 1);
+        QCOMPARE(win.emptyState()->isVisible(), false);
+        QCOMPARE(win.view()->isVisible(), true);
+
+        // Toggle ? shortcuts overlay and dismiss with Esc.
+        win.toggleShortcuts();
+        QCOMPARE(win.shortcutsOverlay()->isVisible(), true);
+        win.handleEscape();
+        QCOMPARE(win.shortcutsOverlay()->isVisible(), false);
+
+        // Open find pill and verify typing does not break.
+        win.toggleFind();
+        QCOMPARE(win.findPill()->isVisible(), true);
+        QTest::keyClicks(win.findPill()->findChild<QLineEdit *>(), QStringLiteral("searchable"));
+        QCOMPARE(win.view()->matchCount(), 1);
+
+        // Esc closes find pill first rather than quitting.
+        win.handleEscape();
+        QCOMPARE(win.findPill()->isVisible(), false);
+        QCOMPARE(win.view()->matchCount(), 0);
+
+        // Regression test: destroying MainWindow while FindPill input has focus
+        // must not fire FocusOut signals into partially-destroyed MainWindow.
+        {
+            MainWindow focusedWin(theme, translator, &picker);
+            focusedWin.documentController().loadFile(mdPath);
+            focusedWin.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&focusedWin));
+            focusedWin.toggleFind();
+            QCOMPARE(focusedWin.findPill()->isVisible(), true);
+        }
+    }
+};
+
+QTEST_MAIN(OmareadTests)
+#include "omaread_tests.moc"

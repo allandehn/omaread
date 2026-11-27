@@ -1,0 +1,234 @@
+#include "document.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+DocumentController::DocumentController(QObject *parent)
+    : QObject(parent)
+{
+    m_reloadDebounce.setSingleShot(true);
+    m_reloadDebounce.setInterval(70);
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &DocumentController::onWatchTriggered);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &DocumentController::onWatchTriggered);
+    connect(&m_reloadDebounce, &QTimer::timeout, this, &DocumentController::reloadWatchedFile);
+}
+
+bool DocumentController::readUtf8File(const QString &path, QString &outText, QString &outError) const
+{
+    const QFileInfo info(path);
+    if (!info.exists() || !info.isFile()) {
+        outError = tr("Could not open file: %1").arg(path);
+        return false;
+    }
+    if (info.size() > maxFileBytes()) {
+        outError = tr("File exceeds 50 MiB limit: %1").arg(info.fileName());
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        outError = tr("Could not open file: %1").arg(path);
+        return false;
+    }
+    const QByteArray bytes = file.read(maxFileBytes() + 1);
+    if (bytes.size() > maxFileBytes()) {
+        outError = tr("File exceeds 50 MiB limit: %1").arg(info.fileName());
+        return false;
+    }
+    outText = QString::fromUtf8(bytes);
+    return true;
+}
+
+bool DocumentController::loadFile(const QString &path, int currentScrollY, bool pushHistory)
+{
+    const QFileInfo info(path);
+    const QString absPath = info.absoluteFilePath();
+
+    QString content;
+    QString err;
+    if (!readUtf8File(absPath, content, err)) {
+        m_errorMessage = err;
+        emit loadFailed(err);
+        return false;
+    }
+
+    if (pushHistory) {
+        if (m_historyIndex >= 0 && m_historyIndex < m_history.size())
+            m_history[m_historyIndex].scrollY = currentScrollY;
+        if (m_historyIndex + 1 < m_history.size())
+            m_history.resize(m_historyIndex + 1);
+        if (m_history.isEmpty() || m_history.last().filePath != absPath) {
+            m_history.append(HistoryEntry{absPath, 0});
+            m_historyIndex = m_history.size() - 1;
+        }
+    }
+
+    m_hasDocument = true;
+    m_isStdin = false;
+    m_filePath = absPath;
+    m_baseDirectory = info.absolutePath();
+    m_displayTitle = info.fileName();
+    m_rawMarkdown = content;
+    m_errorMessage.clear();
+
+    armWatcher();
+    emit historyChanged();
+    emit documentLoaded(0);
+    return true;
+}
+
+bool DocumentController::loadStdin(const QByteArray &data)
+{
+    if (data.size() > maxFileBytes()) {
+        m_errorMessage = tr("File exceeds 50 MiB limit: %1").arg(QStringLiteral("stdin"));
+        emit loadFailed(m_errorMessage);
+        return false;
+    }
+
+    clearWatcher();
+    m_history.clear();
+    m_historyIndex = -1;
+
+    m_hasDocument = true;
+    m_isStdin = true;
+    m_filePath.clear();
+    m_baseDirectory.clear();
+    m_displayTitle = QStringLiteral("stdin");
+    m_rawMarkdown = QString::fromUtf8(data);
+    m_errorMessage.clear();
+
+    emit historyChanged();
+    emit documentLoaded(0);
+    return true;
+}
+
+void DocumentController::loadMarkdownText(const QString &markdown, const QString &baseDirectory,
+                                          const QString &title)
+{
+    clearWatcher();
+    m_history.clear();
+    m_historyIndex = -1;
+
+    m_hasDocument = true;
+    m_isStdin = false;
+    m_filePath.clear();
+    m_baseDirectory = baseDirectory;
+    m_displayTitle = title.isEmpty() ? QStringLiteral("omaread") : title;
+    m_rawMarkdown = markdown;
+    m_errorMessage.clear();
+
+    emit historyChanged();
+    emit documentLoaded(0);
+}
+
+bool DocumentController::goBack(int currentScrollY)
+{
+    if (!canGoBack())
+        return false;
+
+    m_history[m_historyIndex].scrollY = currentScrollY;
+    --m_historyIndex;
+
+    const HistoryEntry &target = m_history.at(m_historyIndex);
+    QString content;
+    QString err;
+    if (!readUtf8File(target.filePath, content, err)) {
+        ++m_historyIndex;
+        emit loadFailed(err);
+        return false;
+    }
+
+    const QFileInfo info(target.filePath);
+    m_hasDocument = true;
+    m_isStdin = false;
+    m_filePath = info.absoluteFilePath();
+    m_baseDirectory = info.absolutePath();
+    m_displayTitle = info.fileName();
+    m_rawMarkdown = content;
+    m_errorMessage.clear();
+
+    armWatcher();
+    emit historyChanged();
+    emit documentLoaded(target.scrollY);
+    return true;
+}
+
+bool DocumentController::goForward(int currentScrollY)
+{
+    if (!canGoForward())
+        return false;
+
+    m_history[m_historyIndex].scrollY = currentScrollY;
+    ++m_historyIndex;
+
+    const HistoryEntry &target = m_history.at(m_historyIndex);
+    QString content;
+    QString err;
+    if (!readUtf8File(target.filePath, content, err)) {
+        --m_historyIndex;
+        emit loadFailed(err);
+        return false;
+    }
+
+    const QFileInfo info(target.filePath);
+    m_hasDocument = true;
+    m_isStdin = false;
+    m_filePath = info.absoluteFilePath();
+    m_baseDirectory = info.absolutePath();
+    m_displayTitle = info.fileName();
+    m_rawMarkdown = content;
+    m_errorMessage.clear();
+
+    armWatcher();
+    emit historyChanged();
+    emit documentLoaded(target.scrollY);
+    return true;
+}
+
+void DocumentController::clearWatcher()
+{
+    m_reloadDebounce.stop();
+    const auto paths = m_watcher.files() + m_watcher.directories();
+    if (!paths.isEmpty())
+        m_watcher.removePaths(paths);
+}
+
+void DocumentController::armWatcher()
+{
+    clearWatcher();
+    if (m_filePath.isEmpty())
+        return;
+
+    const QString parentDir = QFileInfo(m_filePath).absolutePath();
+    if (QFileInfo::exists(parentDir))
+        m_watcher.addPath(parentDir);
+    if (QFileInfo::exists(m_filePath))
+        m_watcher.addPath(m_filePath);
+}
+
+void DocumentController::onWatchTriggered()
+{
+    if (!m_filePath.isEmpty())
+        m_reloadDebounce.start();
+}
+
+void DocumentController::reloadWatchedFile()
+{
+    if (m_filePath.isEmpty())
+        return;
+
+    // Atomic saves (write-temp + rename) detach the file inode from the watcher,
+    // so always re-arm before reading the updated content.
+    armWatcher();
+
+    QString content;
+    QString err;
+    if (!readUtf8File(m_filePath, content, err))
+        return;
+
+    if (content == m_rawMarkdown)
+        return;
+
+    m_rawMarkdown = content;
+    emit documentReloaded();
+}

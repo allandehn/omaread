@@ -1,0 +1,112 @@
+#pragma once
+
+#include "theme.h"
+
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTimer>
+#include <QVector>
+
+class FindPill : public QFrame {
+    Q_OBJECT
+
+public:
+    explicit FindPill(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette, int radius);
+    void retranslate();
+    void openAndFocus();
+    void setMatchState(int currentOneBased, int totalCount);
+    bool hasInputFocus() const;
+    QString query() const { return m_input->text(); }
+
+signals:
+    void queryChanged(const QString &query);
+    void nextRequested();
+    void previousRequested();
+    void closeRequested();
+    void inputFocusChanged(bool focused);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    void updateMatchLabel();
+
+    QLineEdit *m_input = nullptr;
+    QLabel *m_countLabel = nullptr;
+    QPushButton *m_prevButton = nullptr;
+    QPushButton *m_nextButton = nullptr;
+    QPushButton *m_closeButton = nullptr;
+
+    ThemePalette m_palette;
+    int m_current = 0;
+    int m_total = 0;
+};
+
+class ShortcutsOverlay : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit ShortcutsOverlay(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette, int radius);
+    void retranslate();
+
+signals:
+    void closeRequested();
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    struct RowWidgets {
+        QLabel *keyLabel = nullptr;
+        QLabel *descLabel = nullptr;
+    };
+
+    QFrame *m_card = nullptr;
+    QLabel *m_titleLabel = nullptr;
+    QVector<RowWidgets> m_rows;
+    ThemePalette m_palette;
+};
+
+class LinkPreviewPill : public QLabel {
+    Q_OBJECT
+
+public:
+    explicit LinkPreviewPill(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette, int radius);
+    void showUrl(const QString &url, int maxWidth);
+};
+
+class ToastPill : public QLabel {
+    Q_OBJECT
+
+public:
+    explicit ToastPill(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette, int radius);
+    void showMessage(const QString &text, int durationMs = 1500);
+
+private:
+    QTimer m_timer;
+};
+
+class EmptyStateWidget : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit EmptyStateWidget(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette);
+    void retranslate();
+
+private:
+    QLabel *m_titleLabel = nullptr;
+    QLabel *m_hintLabel = nullptr;
+};

@@ -1,0 +1,63 @@
+#pragma once
+
+#include "document.h"
+#include "filepicker.h"
+#include "markdownview.h"
+#include "overlays.h"
+#include "theme.h"
+#include "translator.h"
+
+#include <QShortcut>
+#include <QVector>
+#include <QWidget>
+
+class MainWindow : public QWidget {
+    Q_OBJECT
+
+public:
+    MainWindow(Theme &theme, Translator &translator, FilePicker *filePicker = nullptr,
+               QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+    DocumentController &documentController() { return m_doc; }
+    MarkdownView *view() const { return m_view; }
+    FindPill *findPill() const { return m_findPill; }
+    ShortcutsOverlay *shortcutsOverlay() const { return m_shortcutsOverlay; }
+    EmptyStateWidget *emptyState() const { return m_emptyState; }
+
+    void toggleFind();
+    void toggleShortcuts();
+    void handleEscape();
+    void openFilePicker();
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    void setupShortcuts();
+    void applyTheme();
+    void applyTranslations();
+    void layoutOverlays();
+    void updateSingleKeyShortcutsEnabled();
+    void onLinkActivated(const QUrl &url);
+    void copySelectionOrFocused();
+    void copyRawMarkdown();
+
+    Theme &m_theme;
+    Translator &m_translator;
+    FilePicker *m_filePicker = nullptr;
+
+    DocumentController m_doc;
+    MarkdownView *m_view = nullptr;
+    EmptyStateWidget *m_emptyState = nullptr;
+    FindPill *m_findPill = nullptr;
+    ShortcutsOverlay *m_shortcutsOverlay = nullptr;
+    LinkPreviewPill *m_linkPreview = nullptr;
+    ToastPill *m_toast = nullptr;
+
+    QVector<QShortcut *> m_singleKeyShortcuts;
+    bool m_destroying = false;
+};

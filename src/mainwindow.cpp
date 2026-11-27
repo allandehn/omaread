@@ -1,0 +1,389 @@
+#include "mainwindow.h"
+
+#include "portalfilepicker.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QPainter>
+#include <QResizeEvent>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace {
+
+bool isMarkdownFileUrl(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return false;
+    const QString ext = QFileInfo(url.toLocalFile()).suffix().toLower();
+    return ext == QLatin1String("md") || ext == QLatin1String("markdown")
+        || ext == QLatin1String("mkd") || ext == QLatin1String("txt");
+}
+
+} // namespace
+
+MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePicker, QWidget *parent)
+    : QWidget(parent),
+      m_theme(theme),
+      m_translator(translator),
+      m_filePicker(filePicker ? filePicker : new PortalFilePicker(this))
+{
+    setWindowTitle(QStringLiteral("omaread"));
+    resize(1280, 840);
+    setMinimumSize(520, 400);
+    setAcceptDrops(true);
+
+    auto *rootLayout = new QVBoxLayout(this);
+    rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSpacing(0);
+
+    m_view = new MarkdownView(this);
+    m_emptyState = new EmptyStateWidget(this);
+    rootLayout->addWidget(m_view);
+    rootLayout->addWidget(m_emptyState);
+    m_view->hide();
+
+    m_findPill = new FindPill(this);
+    m_shortcutsOverlay = new ShortcutsOverlay(this);
+    m_linkPreview = new LinkPreviewPill(this);
+    m_toast = new ToastPill(this);
+
+    connect(&m_theme, &Theme::changed, this, &MainWindow::applyTheme);
+    connect(&m_translator, &Translator::changed, this, &MainWindow::applyTranslations);
+
+    connect(&m_doc, &DocumentController::documentLoaded, this, [this](int restoreScrollY) {
+        m_emptyState->hide();
+        m_view->show();
+        m_view->setMarkdownContent(m_doc.rawMarkdown(), m_doc.baseDirectory(), false, restoreScrollY);
+        setWindowTitle(m_doc.displayTitle().isEmpty()
+                           ? QStringLiteral("omaread")
+                           : m_doc.displayTitle() + QStringLiteral(" — omaread"));
+        m_view->setFocus();
+    });
+
+    connect(&m_doc, &DocumentController::documentReloaded, this, [this] {
+        m_view->setMarkdownContent(m_doc.rawMarkdown(), m_doc.baseDirectory(), true, -1);
+    });
+
+    connect(&m_doc, &DocumentController::loadFailed, this, [this](const QString &message) {
+        m_toast->showMessage(message, 2600);
+        layoutOverlays();
+    });
+
+    connect(m_view, &MarkdownView::linkHoveredUrl, this, [this](const QString &url) {
+        if (url.isEmpty()) {
+            m_linkPreview->hide();
+        } else {
+            m_linkPreview->showUrl(url, width() - 48);
+            layoutOverlays();
+        }
+    });
+    connect(m_view, &MarkdownView::linkActivatedUrl, this, &MainWindow::onLinkActivated);
+    connect(m_view, &MarkdownView::searchMatchesChanged, this, [this](int cur, int total) {
+        m_findPill->setMatchState(cur, total);
+        layoutOverlays();
+    });
+
+    connect(m_findPill, &FindPill::queryChanged, m_view, &MarkdownView::setSearchQuery);
+    connect(m_findPill, &FindPill::nextRequested, m_view, &MarkdownView::findNext);
+    connect(m_findPill, &FindPill::previousRequested, m_view, &MarkdownView::findPrevious);
+    connect(m_findPill, &FindPill::closeRequested, this, [this] {
+        m_findPill->hide();
+        m_view->clearSearch();
+        m_view->setFocus();
+        updateSingleKeyShortcutsEnabled();
+    });
+    connect(m_findPill, &FindPill::inputFocusChanged, this, [this](bool) {
+        updateSingleKeyShortcutsEnabled();
+    });
+
+    connect(m_shortcutsOverlay, &ShortcutsOverlay::closeRequested, this, [this] {
+        m_shortcutsOverlay->hide();
+        m_view->setFocus();
+    });
+
+    connect(m_filePicker, &FilePicker::fileSelected, this, [this](const QString &path) {
+        m_doc.loadFile(path, m_view->currentScrollY(), true);
+    });
+    connect(m_filePicker, &FilePicker::failed, this, [this](const QString &msg) {
+        m_toast->showMessage(msg, 2600);
+        layoutOverlays();
+    });
+
+    setupShortcuts();
+    applyTheme();
+    applyTranslations();
+    layoutOverlays();
+}
+
+MainWindow::~MainWindow()
+{
+    m_destroying = true;
+    m_singleKeyShortcuts.clear();
+    if (m_findPill)
+        m_findPill->disconnect(this);
+    if (m_view)
+        m_view->disconnect(this);
+    if (m_shortcutsOverlay)
+        m_shortcutsOverlay->disconnect(this);
+    m_doc.disconnect(this);
+}
+
+void MainWindow::setupShortcuts()
+{
+    auto bindSingle = [this](const QKeySequence &seq, auto fn) {
+        auto *sc = new QShortcut(seq, this);
+        sc->setContext(Qt::ApplicationShortcut);
+        connect(sc, &QShortcut::activated, this, fn);
+        m_singleKeyShortcuts.append(sc);
+        return sc;
+    };
+
+    auto bindAlways = [this](const QKeySequence &seq, auto fn) {
+        auto *sc = new QShortcut(seq, this);
+        sc->setContext(Qt::ApplicationShortcut);
+        connect(sc, &QShortcut::activated, this, fn);
+        return sc;
+    };
+
+    bindSingle(QKeySequence(Qt::Key_J), [this] { m_view->scrollLines(1); });
+    bindSingle(QKeySequence(Qt::Key_Down), [this] { m_view->scrollLines(1); });
+    bindSingle(QKeySequence(Qt::Key_K), [this] { m_view->scrollLines(-1); });
+    bindSingle(QKeySequence(Qt::Key_Up), [this] { m_view->scrollLines(-1); });
+
+    bindSingle(QKeySequence(Qt::Key_Space), [this] { m_view->scrollPages(1); });
+    bindSingle(QKeySequence(Qt::Key_PageDown), [this] { m_view->scrollPages(1); });
+    bindSingle(QKeySequence(Qt::SHIFT | Qt::Key_Space), [this] { m_view->scrollPages(-1); });
+    bindSingle(QKeySequence(Qt::Key_PageUp), [this] { m_view->scrollPages(-1); });
+
+    bindSingle(QKeySequence(Qt::Key_G), [this] { m_view->scrollToTopSmooth(); });
+    bindSingle(QKeySequence(Qt::Key_Home), [this] { m_view->scrollToTopSmooth(); });
+    bindSingle(QKeySequence(Qt::SHIFT | Qt::Key_G), [this] { m_view->scrollToBottomSmooth(); });
+    bindSingle(QKeySequence(Qt::Key_End), [this] { m_view->scrollToBottomSmooth(); });
+
+    bindSingle(QKeySequence(Qt::Key_Slash), [this] { toggleFind(); });
+    bindAlways(QKeySequence::Find, [this] { toggleFind(); });
+
+    bindAlways(QKeySequence::Copy, [this] { copySelectionOrFocused(); });
+    bindAlways(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), [this] { copyRawMarkdown(); });
+
+    bindAlways(QKeySequence::ZoomIn, [this] { m_view->zoomIn(); });
+    bindAlways(QKeySequence(Qt::CTRL | Qt::Key_Equal), [this] { m_view->zoomIn(); });
+    bindAlways(QKeySequence::ZoomOut, [this] { m_view->zoomOut(); });
+    bindAlways(QKeySequence(Qt::CTRL | Qt::Key_0), [this] { m_view->resetZoom(); });
+
+    bindAlways(QKeySequence::Open, [this] { openFilePicker(); });
+
+    bindAlways(QKeySequence(Qt::ALT | Qt::Key_Left), [this] {
+        m_doc.goBack(m_view->currentScrollY());
+    });
+    bindSingle(QKeySequence(Qt::Key_Backspace), [this] {
+        m_doc.goBack(m_view->currentScrollY());
+    });
+    bindAlways(QKeySequence(Qt::ALT | Qt::Key_Right), [this] {
+        m_doc.goForward(m_view->currentScrollY());
+    });
+
+    bindSingle(QKeySequence(Qt::Key_Question), [this] { toggleShortcuts(); });
+    bindAlways(QKeySequence(Qt::Key_Escape), [this] { handleEscape(); });
+    bindSingle(QKeySequence(Qt::Key_Q), [] { QApplication::quit(); });
+}
+
+void MainWindow::updateSingleKeyShortcutsEnabled()
+{
+    if (m_destroying)
+        return;
+    const bool enable = !m_findPill->hasInputFocus();
+    for (QShortcut *sc : m_singleKeyShortcuts)
+        sc->setEnabled(enable);
+}
+
+void MainWindow::toggleFind()
+{
+    if (!m_doc.hasDocument())
+        return;
+    if (m_shortcutsOverlay->isVisible())
+        m_shortcutsOverlay->hide();
+    if (m_findPill->isVisible() && m_findPill->hasInputFocus()) {
+        m_findPill->hide();
+        m_view->clearSearch();
+        m_view->setFocus();
+    } else {
+        m_findPill->openAndFocus();
+        layoutOverlays();
+    }
+    updateSingleKeyShortcutsEnabled();
+}
+
+void MainWindow::toggleShortcuts()
+{
+    if (m_shortcutsOverlay->isVisible()) {
+        m_shortcutsOverlay->hide();
+        m_view->setFocus();
+    } else {
+        m_shortcutsOverlay->show();
+        m_shortcutsOverlay->raise();
+        layoutOverlays();
+    }
+}
+
+void MainWindow::handleEscape()
+{
+    if (m_shortcutsOverlay->isVisible()) {
+        m_shortcutsOverlay->hide();
+        m_view->setFocus();
+        return;
+    }
+    if (m_findPill->isVisible()) {
+        m_findPill->hide();
+        m_view->clearSearch();
+        m_view->setFocus();
+        updateSingleKeyShortcutsEnabled();
+        return;
+    }
+    QApplication::quit();
+}
+
+void MainWindow::openFilePicker()
+{
+    m_filePicker->openMarkdownFile(windowHandle(), m_doc.baseDirectory());
+}
+
+void MainWindow::copySelectionOrFocused()
+{
+    if (auto *edit = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+        if (edit->hasSelectedText()) {
+            edit->copy();
+            return;
+        }
+    }
+    const QString selected = m_view->cleanSelectedText();
+    if (!selected.isEmpty()) {
+        QApplication::clipboard()->setText(selected);
+        m_toast->showMessage(tr("Copied selection"));
+        layoutOverlays();
+    }
+}
+
+void MainWindow::copyRawMarkdown()
+{
+    if (!m_doc.hasDocument())
+        return;
+    QApplication::clipboard()->setText(m_doc.rawMarkdown());
+    m_toast->showMessage(tr("Copied raw Markdown"));
+    layoutOverlays();
+}
+
+void MainWindow::onLinkActivated(const QUrl &url)
+{
+    const QString scheme = url.scheme().toLower();
+    if (scheme == QLatin1String("http") || scheme == QLatin1String("https")
+        || scheme == QLatin1String("mailto")) {
+        QDesktopServices::openUrl(url);
+        return;
+    }
+
+    if (scheme.isEmpty() && !m_doc.baseDirectory().isEmpty()) {
+        const QString relPath = url.path();
+        const QString target = QFileInfo(relPath).isRelative()
+                                   ? QDir(m_doc.baseDirectory()).filePath(relPath)
+                                   : relPath;
+        const QFileInfo info(target);
+        if (info.exists() && info.isFile()) {
+            m_doc.loadFile(info.canonicalFilePath(), m_view->currentScrollY(), true);
+        } else {
+            m_toast->showMessage(tr("Could not open file: %1").arg(relPath), 2400);
+            layoutOverlays();
+        }
+    }
+}
+
+void MainWindow::applyTheme()
+{
+    const ThemePalette &p = m_theme.palette();
+    const int r = m_theme.radius();
+
+    m_view->setThemeState(p, r);
+    m_emptyState->applyTheme(p);
+    m_findPill->applyTheme(p, r);
+    m_shortcutsOverlay->applyTheme(p, r);
+    m_linkPreview->applyTheme(p, r);
+    m_toast->applyTheme(p, r);
+    layoutOverlays();
+    update();
+}
+
+void MainWindow::applyTranslations()
+{
+    m_emptyState->retranslate();
+    m_findPill->retranslate();
+    m_shortcutsOverlay->retranslate();
+    m_view->setUiStrings(tr("Copy"), tr("Copied"));
+    layoutOverlays();
+}
+
+void MainWindow::layoutOverlays()
+{
+    m_shortcutsOverlay->setGeometry(rect());
+
+    const int margin = 16;
+    const bool rtl = (layoutDirection() == Qt::RightToLeft);
+
+    m_findPill->adjustSize();
+    const int findX = rtl ? margin : std::max(margin, width() - m_findPill->width() - margin);
+    m_findPill->move(findX, margin);
+
+    m_linkPreview->adjustSize();
+    const int linkX = rtl ? std::max(margin, width() - m_linkPreview->width() - margin) : margin;
+    m_linkPreview->move(linkX, std::max(margin, height() - m_linkPreview->height() - margin));
+
+    m_toast->adjustSize();
+    m_toast->move((width() - m_toast->width()) / 2,
+                  std::max(margin, height() - m_toast->height() - 20));
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    layoutOverlays();
+}
+
+void MainWindow::paintEvent(QPaintEvent *event)
+{
+    QPainter p(this);
+    p.fillRect(event->rect(), m_theme.palette().background);
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (event->mimeData()->hasUrls()) {
+        for (const QUrl &url : event->mimeData()->urls()) {
+            if (isMarkdownFileUrl(url)) {
+                event->acceptProposedAction();
+                return;
+            }
+        }
+    }
+    event->ignore();
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (isMarkdownFileUrl(url)) {
+            m_doc.loadFile(url.toLocalFile(), m_view->currentScrollY(), true);
+            event->acceptProposedAction();
+            return;
+        }
+    }
+    event->ignore();
+}
