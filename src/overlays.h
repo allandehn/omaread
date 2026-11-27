@@ -121,13 +121,15 @@ protected:
 
 private:
     void positionHelpButton();
+    void updateStackWidth();
     void refreshContent();
 
+    QWidget *m_stackContainer = nullptr;
+    QVector<QFrame *> m_optionCards;
     QLabel *m_openRow = nullptr;
     QLabel *m_dropRow = nullptr;
     QLabel *m_pasteRow = nullptr;
     QLabel *m_cliRow = nullptr;
-    QVector<QLabel *> m_orLabels;
     QPushButton *m_helpButton = nullptr;
     ThemePalette m_palette;
     int m_radius = 0;

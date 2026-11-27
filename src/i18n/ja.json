@@ -1,6 +1,5 @@
 {
   "%1 — Open file": "%1 — ファイルを開く",
-  "or": "または",
   "Drop a Markdown file (%1) here": "Markdown ファイル（%1）をここにドロップ",
   "%1 — Paste path or Markdown from clipboard": "%1 — クリップボードからパスまたは Markdown を貼り付け",
   "Run %1 from the command line to see more options": "その他のオプションはコマンドラインから %1 を実行してください",

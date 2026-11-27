@@ -484,38 +484,36 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
     : QWidget(parent),
       m_palette(Theme::defaultPalette())
 {
-    auto *layout = new QVBoxLayout(this);
-    layout->setAlignment(Qt::AlignCenter);
-    layout->setSpacing(8);
-    layout->setContentsMargins(32, 32, 32, 32);
+    auto *outerLayout = new QVBoxLayout(this);
+    outerLayout->setAlignment(Qt::AlignCenter);
+    outerLayout->setContentsMargins(32, 32, 32, 32);
 
-    auto makeRowLabel = [this]() {
-        auto *lbl = new QLabel(this);
-        lbl->setTextFormat(Qt::RichText);
-        lbl->setAlignment(Qt::AlignCenter);
-        lbl->setWordWrap(true);
-        return lbl;
+    m_stackContainer = new QWidget(this);
+    auto *stackLayout = new QVBoxLayout(m_stackContainer);
+    stackLayout->setContentsMargins(0, 0, 0, 0);
+    stackLayout->setSpacing(12);
+
+    auto makeOptionCard = [this, stackLayout](QLabel *&rowOut) {
+        auto *card = new QFrame(m_stackContainer);
+        card->setObjectName(QStringLiteral("EmptyOptionCard"));
+        auto *cardLayout = new QHBoxLayout(card);
+        cardLayout->setContentsMargins(18, 12, 18, 12);
+
+        rowOut = new QLabel(card);
+        rowOut->setTextFormat(Qt::RichText);
+        rowOut->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        rowOut->setWordWrap(true);
+        cardLayout->addWidget(rowOut);
+
+        m_optionCards.append(card);
+        stackLayout->addWidget(card);
     };
 
-    auto makeOrLabel = [this]() {
-        auto *lbl = new QLabel(this);
-        lbl->setAlignment(Qt::AlignCenter);
-        m_orLabels.append(lbl);
-        return lbl;
-    };
-
-    m_openRow = makeRowLabel();
-    m_dropRow = makeRowLabel();
-    m_pasteRow = makeRowLabel();
-    m_cliRow = makeRowLabel();
-
-    layout->addWidget(m_openRow);
-    layout->addWidget(makeOrLabel());
-    layout->addWidget(m_dropRow);
-    layout->addWidget(makeOrLabel());
-    layout->addWidget(m_pasteRow);
-    layout->addWidget(makeOrLabel());
-    layout->addWidget(m_cliRow);
+    makeOptionCard(m_openRow);
+    makeOptionCard(m_dropRow);
+    makeOptionCard(m_pasteRow);
+    makeOptionCard(m_cliRow);
+    outerLayout->addWidget(m_stackContainer);
 
     m_helpButton = new QPushButton(this);
     m_helpButton->setObjectName(QStringLiteral("EmptyHelpButton"));
@@ -527,6 +525,7 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
 
     retranslate();
     applyTheme(m_palette, 0);
+    updateStackWidth();
     positionHelpButton();
 }
 
@@ -563,17 +562,8 @@ void EmptyStateWidget::refreshContent()
     m_cliRow->setText(
         tr("Run %1 from the command line to see more options").arg(codeSpan(QStringLiteral("omaread --help"))));
 
-    const QString orText = tr("or");
-    const QString orStyle =
-        QStringLiteral("color: %1; font-family: '%2'; font-size: 12px;")
-            .arg(m_palette.darkForeground.name(), qssFontFamily(sansFamily));
-    for (QLabel *lbl : m_orLabels) {
-        lbl->setText(orText);
-        lbl->setStyleSheet(orStyle);
-    }
-
     const QString rowStyle =
-        QStringLiteral("color: %1; font-family: '%2'; font-size: 15px;")
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 14.5px;")
             .arg(m_palette.foreground.name(), qssFontFamily(sansFamily));
     m_openRow->setStyleSheet(rowStyle);
     m_dropRow->setStyleSheet(rowStyle);
@@ -587,13 +577,23 @@ void EmptyStateWidget::retranslate()
 {
     refreshContent();
     m_helpButton->setToolTip(tr("Keyboard Shortcuts") + QStringLiteral(" (?)"));
+    updateStackWidth();
     positionHelpButton();
 }
 
 void EmptyStateWidget::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
+    updateStackWidth();
     positionHelpButton();
+}
+
+void EmptyStateWidget::updateStackWidth()
+{
+    if (!m_stackContainer)
+        return;
+    const int targetWidth = std::clamp(width() - 64, 320, 680);
+    m_stackContainer->setFixedWidth(targetWidth);
 }
 
 void EmptyStateWidget::positionHelpButton()
@@ -608,7 +608,21 @@ void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
 {
     m_palette = palette;
     m_radius = radius;
+    const int cardRadius = std::min(6, m_radius);
     const int btnRadius = std::min(6, std::max(3, m_radius));
+
+    m_stackContainer->setStyleSheet(
+        QStringLiteral(
+            "#EmptyOptionCard {"
+            "  background-color: %1;"
+            "  border: none;"
+            "  border-left: 3px solid %2;"
+            "  border-top-right-radius: %3px;"
+            "  border-bottom-right-radius: %3px;"
+            "}")
+            .arg(m_palette.blockquoteBackground.name(QColor::HexArgb),
+                 m_palette.accent.name(),
+                 QString::number(cardRadius)));
 
     refreshContent();
 
@@ -627,5 +641,6 @@ void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
             .arg(QString::number(btnRadius),
                  m_palette.inlineCodeBackground.name(),
                  m_palette.border.name()));
+    updateStackWidth();
     positionHelpButton();
 }
