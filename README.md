@@ -23,7 +23,8 @@ A fast, minimal, read-only Markdown viewer built for [Omarchy](https://omarchy.o
 | `/` or `Ctrl+F` | Toggle floating find pill (`Enter` / `Shift+Enter` next/prev) |
 | `Ctrl+C` | Copy clean selected text |
 | `Ctrl+Shift+C` | Copy full raw Markdown source |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `Ctrl+V` (`Super+V`) | Open Markdown file path or raw Markdown from clipboard |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom font sizes in / out / reset (keeps 760px column width) |
 | `Ctrl+O` | Open Markdown file (`xdg-desktop-portal`) |
 | `Alt+Left` / `Backspace`, `Alt+Right` | Link history back / forward |
 | `?` | Toggle keyboard shortcuts overlay |
@@ -54,6 +55,8 @@ Usage:
 
 ```sh
 omaread README.md
+omaread --clipboard          # Open file path or Markdown from clipboard (Super+V / Ctrl+V)
+omaread --commonmark doc.md  # Collapse single newlines instead of hard breaks
 cat notes.md | omaread
 omaread -
 ```

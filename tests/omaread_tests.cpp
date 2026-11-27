@@ -3,10 +3,13 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFontInfo>
 #include <QImage>
 #include <QSaveFile>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTextTable>
+#include <QWheelEvent>
 #include <QtTest>
 
 #include "document.h"
@@ -330,6 +333,82 @@ private slots:
         view.findPrevious();
         QCOMPARE(view.currentMatchIndex(), 0);
         QVERIFY(matchSpy.count() >= 3);
+
+        // Zoom scales font sizes while keeping column width fixed at 760px.
+        view.zoomIn();
+        view.zoomIn();
+        QCOMPARE(view.effectiveColumnWidth(), 760);
+        QCOMPARE(view.sideMarginForWidth(1440), (1440 - 760) / 2);
+        view.resetZoom();
+
+        // Wheel events in the empty side margins still scroll the document.
+        QString longMd;
+        for (int i = 0; i < 80; ++i)
+            longMd += QStringLiteral("Paragraph line %1 for scroll testing.\n\n").arg(i);
+        view.setMarkdownContent(longMd, {});
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QVERIFY(view.verticalScrollBar()->maximum() > 0);
+        const int beforeScroll = view.currentScrollY();
+        QWheelEvent marginWheel(QPointF(12.0, 200.0), view.mapToGlobal(QPointF(12.0, 200.0)),
+                                QPoint(0, -120), QPoint(0, -120),
+                                Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &marginWheel);
+        QVERIFY(view.currentScrollY() > beforeScroll);
+    }
+
+    void proportionalBodyFontAndLineBreakModes()
+    {
+        MarkdownRenderer renderer;
+        MarkdownRenderOptions opts;
+
+        // Default Obsidian-style mode preserves single newlines as line breaks.
+        const RenderedDocument hardDoc = renderer.render(
+            QStringLiteral("Line one\nLine two\n"), Theme::defaultPalette(), opts);
+        QVERIFY(hardDoc.document->toPlainText().contains(QStringLiteral("Line one\nLine two")));
+        QVERIFY(!QFontInfo(hardDoc.document->defaultFont()).fixedPitch());
+
+        // CommonMark mode collapses single newlines into spaces.
+        opts.hardSoftBreaks = false;
+        const RenderedDocument softDoc = renderer.render(
+            QStringLiteral("Line one\nLine two\n"), Theme::defaultPalette(), opts);
+        QVERIFY(softDoc.document->toPlainText().contains(QStringLiteral("Line one Line two")));
+    }
+
+    void clipboardResolvesPathsAndPreviewsMarkdown()
+    {
+        QTemporaryDir dir;
+        const QString mdPath = dir.filePath(QStringLiteral("agent_note.md"));
+        QVERIFY(writeFileBytes(mdPath, "# Agent Note\n\nOpened via clipboard.\n"));
+
+        QCOMPARE(DocumentController::resolveClipboardFilePath(mdPath),
+                 QFileInfo(mdPath).canonicalFilePath());
+        QCOMPARE(DocumentController::resolveClipboardFilePath(QStringLiteral("  `") + mdPath + QStringLiteral("`  \n")),
+                 QFileInfo(mdPath).canonicalFilePath());
+        QCOMPARE(DocumentController::resolveClipboardFilePath(QStringLiteral("\"") + mdPath + QStringLiteral(":42:8\"")),
+                 QFileInfo(mdPath).canonicalFilePath());
+        QCOMPARE(DocumentController::resolveClipboardFilePath(QUrl::fromLocalFile(mdPath).toString()),
+                 QFileInfo(mdPath).canonicalFilePath());
+        QCOMPARE(DocumentController::resolveClipboardFilePath(QStringLiteral("# Heading\n\nBody")),
+                 QString());
+
+        QTemporaryDir themeDir;
+        const QString langFile = dir.filePath(QStringLiteral("language"));
+        Theme theme(themeDir.path());
+        Translator translator(langFile, QStringLiteral(":/i18n"));
+        MainWindow win(theme, translator);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+        QApplication::clipboard()->setText(mdPath + QStringLiteral(":12"));
+        win.openFromClipboard();
+        QCOMPARE(win.documentController().displayTitle(), QStringLiteral("agent_note.md"));
+        QVERIFY(win.documentController().rawMarkdown().contains(QStringLiteral("Opened via clipboard.")));
+
+        QApplication::clipboard()->setText(QStringLiteral("# Pasted Snippet\n\nDirect **Markdown**."));
+        win.openFromClipboard();
+        QCOMPARE(win.documentController().displayTitle(), QStringLiteral("Clipboard"));
+        QVERIFY(win.documentController().rawMarkdown().contains(QStringLiteral("Pasted Snippet")));
     }
 
     void mainWindowShortcutsAndFakePicker()

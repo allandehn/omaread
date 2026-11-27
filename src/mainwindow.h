@@ -29,9 +29,13 @@ public:
     void toggleShortcuts();
     void handleEscape();
     void openFilePicker();
+    void openFromClipboard();
+    void scheduleOpenFromClipboard();
 
 protected:
+    bool event(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
@@ -45,6 +49,7 @@ private:
     void onLinkActivated(const QUrl &url);
     void copySelectionOrFocused();
     void copyRawMarkdown();
+    void pasteOrOpenClipboard();
 
     Theme &m_theme;
     Translator &m_translator;
@@ -60,4 +65,5 @@ private:
 
     QVector<QShortcut *> m_singleKeyShortcuts;
     bool m_destroying = false;
+    bool m_pendingClipboardOpen = false;
 };

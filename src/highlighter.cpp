@@ -218,8 +218,14 @@ int CodeHighlighter::definitionCount() const
 
 QString CodeHighlighter::resolveLanguageName(const QString &languageHint) const
 {
-    const auto def = resolveDefinition(repository(), languageHint);
-    return def.isValid() ? def.name() : languageHint.trimmed();
+    const QString trimmed = languageHint.trimmed();
+    const QString lower = trimmed.toLower();
+    if (lower.isEmpty() || lower == QLatin1String("text") || lower == QLatin1String("txt")
+        || lower == QLatin1String("plaintext") || lower == QLatin1String("plain")) {
+        return {};
+    }
+    const auto def = resolveDefinition(repository(), trimmed);
+    return def.isValid() ? def.name() : trimmed;
 }
 
 QVector<HighlightedLine> CodeHighlighter::highlight(const QString &code, const QString &languageHint,

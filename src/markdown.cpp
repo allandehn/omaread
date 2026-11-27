@@ -67,10 +67,30 @@ QString attrToString(const MD_ATTRIBUTE &attr)
 QFont chooseSansFont(const MarkdownRenderOptions &opts, double pointSize)
 {
     QFont font;
-    if (!opts.sansFontFamily.isEmpty())
+    if (!opts.sansFontFamily.isEmpty()) {
         font.setFamily(opts.sansFontFamily);
-    else
-        font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    } else {
+        // Pick an explicit proportional sans-serif so desktop configurations
+        // that map GeneralFont to a monospace font don't turn prose into mono.
+        static const QString resolvedFamily = []() -> QString {
+            const QStringList available = QFontDatabase::families();
+            static const char *const kPreferred[] = {
+                "Adwaita Sans",
+                "Inter",
+                "Noto Sans",
+                "Liberation Sans",
+                "DejaVu Sans",
+            };
+            for (const char *candidate : kPreferred) {
+                const QString name = QString::fromLatin1(candidate);
+                if (available.contains(name, Qt::CaseInsensitive))
+                    return name;
+            }
+            return {};
+        }();
+        font.setFamily(resolvedFamily.isEmpty() ? QStringLiteral("sans-serif") : resolvedFamily);
+    }
+    font.setStyleHint(QFont::SansSerif);
     font.setPointSizeF(pointSize);
     return font;
 }
@@ -136,8 +156,8 @@ struct ParseContext {
     const MarkdownRenderOptions &options;
     const CodeHighlighter &highlighter;
 
-    double basePt = 11.5;
-    double monoPt = 10.5;
+    double basePt = 12.5;
+    double monoPt = 11.0;
 
     QVector<ContainerState> containers;
     QVector<ListState> lists;
@@ -145,6 +165,7 @@ struct ParseContext {
     QVector<SpanStyleFrame> spanStack;
 
     bool inCodeBlock = false;
+    int blockquoteDepth = 0;
     QString codeLangHint;
     QString codeBuffer;
 
@@ -173,6 +194,8 @@ struct ParseContext {
         QTextBlockFormat bfmt;
         bfmt.setLineHeight(158.0, QTextBlockFormat::ProportionalHeight);
         bfmt.setBottomMargin(bottomMargin);
+        if (blockquoteDepth > 0)
+            bfmt.setLeftMargin(10.0);
         return bfmt;
     }
 
@@ -256,6 +279,10 @@ struct ParseContext {
         } else {
             list.qtList->add(cursor.block());
         }
+        // Add extra separation between bullet/number marker and item text.
+        QTextBlockFormat spaced = cursor.blockFormat();
+        spaced.setLeftMargin(spaced.leftMargin() + 7.0);
+        cursor.setBlockFormat(spaced);
     }
 
     void ensureActiveBlockForInline()
@@ -431,7 +458,7 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
     case MD_BLOCK_H: {
         const auto *hd = static_cast<const MD_BLOCK_H_DETAIL *>(detail);
         const unsigned level = std::clamp(hd->level, 1u, 6u);
-        static constexpr double kScale[] = {1.95, 1.52, 1.26, 1.12, 1.0, 0.94};
+        static constexpr double kScale[] = {1.92, 1.50, 1.25, 1.12, 1.0, 0.94};
         const double pt = ctx->basePt * kScale[level - 1];
 
         QTextBlockFormat bfmt;
@@ -439,15 +466,27 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
         bfmt.setBottomMargin(level <= 2 ? 10.0 : 6.0);
         bfmt.setLineHeight(130.0, QTextBlockFormat::ProportionalHeight);
         bfmt.setHeadingLevel(static_cast<int>(level));
-        if (level <= 2) {
+        if (level == 1) {
             bfmt.setProperty(BlockRoleProperty, static_cast<int>(MarkdownBlockRole::HeadingDivider));
             bfmt.setBottomMargin(14.0);
+        }
+
+        QColor headingColor = ctx->palette.brightForeground;
+        if (level == 6) {
+            headingColor = ctx->palette.darkForeground;
+        } else if (ctx->palette.isDark) {
+            if (level == 1)
+                headingColor = Theme::blend(ctx->palette.brightForeground, ctx->palette.orange, 0.72);
+            else if (level == 2)
+                headingColor = Theme::blend(ctx->palette.brightForeground, ctx->palette.green, 0.65);
+            else if (level == 3)
+                headingColor = Theme::blend(ctx->palette.brightForeground, ctx->palette.blue, 0.55);
         }
 
         QTextCharFormat cfmt = ctx->currentBodyCharFormat();
         cfmt.setFont(chooseSansFont(ctx->options, pt));
         cfmt.setFontWeight(QFont::Bold);
-        cfmt.setForeground(level == 6 ? ctx->palette.darkForeground : ctx->palette.brightForeground);
+        cfmt.setForeground(headingColor);
 
         ctx->prepareContentBlock(bfmt, cfmt);
         ctx->heading = {true, static_cast<int>(level), ctx->cursor.position(), QString()};
@@ -507,6 +546,7 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
         child.frame = frame;
         child.atEmptyBlock = true;
         ctx->containers.append(child);
+        ++ctx->blockquoteDepth;
         ctx->cursor = frame->firstCursorPosition();
 
         if (!badgeText.isEmpty()) {
@@ -717,6 +757,11 @@ int onLeaveBlock(MD_BLOCKTYPE type, void *, void *userdata)
         ctx->frames.append(df);
 
         QTextCursor codeCursor = frame->firstCursorPosition();
+        QTextBlockFormat firstLineBfmt;
+        firstLineBfmt.setLineHeight(105.0, QTextBlockFormat::ProportionalHeight);
+        firstLineBfmt.setTopMargin(0.0);
+        firstLineBfmt.setBottomMargin(0.0);
+
         QTextBlockFormat codeBfmt;
         codeBfmt.setLineHeight(138.0, QTextBlockFormat::ProportionalHeight);
         codeBfmt.setTopMargin(0.0);
@@ -726,7 +771,7 @@ int onLeaveBlock(MD_BLOCKTYPE type, void *, void *userdata)
         baseCodeCfmt.setFont(chooseMonoFont(ctx->options, ctx->monoPt));
         baseCodeCfmt.setForeground(ctx->palette.foreground);
 
-        codeCursor.setBlockFormat(codeBfmt);
+        codeCursor.setBlockFormat(firstLineBfmt);
         codeCursor.setBlockCharFormat(baseCodeCfmt);
 
         const QStringList lines = rawCode.split(QLatin1Char('\n'));
@@ -777,6 +822,8 @@ int onLeaveBlock(MD_BLOCKTYPE type, void *, void *userdata)
 
     case MD_BLOCK_QUOTE:
     case MD_BLOCK_ADMONITION: {
+        if (ctx->blockquoteDepth > 0)
+            --ctx->blockquoteDepth;
         if (ctx->containers.size() > 1) {
             QTextFrame *frame = ctx->containers.last().frame;
             ctx->containers.removeLast();
@@ -850,11 +897,20 @@ int onEnterSpan(MD_SPANTYPE type, void *detail, void *userdata)
     case MD_SPAN_MARK:
         next.setBackground(ctx->palette.highlightBackground);
         break;
-    case MD_SPAN_CODE:
-        next.setFont(chooseMonoFont(ctx->options, ctx->monoPt));
-        next.setBackground(ctx->palette.inlineCodeBackground);
-        next.setForeground(ctx->palette.brightForeground);
+    case MD_SPAN_CODE: {
+        const double parentPt = prev.fontPointSize() > 0.0 ? prev.fontPointSize() : ctx->basePt;
+        next.setFont(chooseMonoFont(ctx->options, parentPt * 0.88));
+        if (ctx->heading.active) {
+            next.setFontWeight(QFont::Bold);
+            next.setBackground(Theme::blend(ctx->palette.background, ctx->palette.foreground, 0.05));
+        } else {
+            next.setBackground(ctx->palette.inlineCodeBackground);
+            next.setForeground(ctx->palette.isDark
+                                   ? Theme::blend(ctx->palette.foreground, ctx->palette.cyan, 0.45)
+                                   : ctx->palette.brightForeground);
+        }
         break;
+    }
     case MD_SPAN_A: {
         const auto *ad = static_cast<const MD_SPAN_A_DETAIL *>(detail);
         const QString href = attrToString(ad->href).trimmed();
@@ -1092,10 +1148,10 @@ RenderedDocument MarkdownRenderer::render(const QString &markdown, const ThemePa
         palette,
         options,
         hl,
-        11.5 * zoom,
-        10.2 * zoom,
+        12.5 * zoom,
+        11.0 * zoom,
         {}, {}, {}, {},
-        false, {}, {},
+        false, 0, {}, {},
         {}, {},
         {}, {}, {}, {}, {},
         1
@@ -1120,7 +1176,8 @@ RenderedDocument MarkdownRenderer::render(const QString &markdown, const ThemePa
     parser.abi_version = 0;
     // Raw HTML blocks and spans are parsed as MD_TEXT_HTML and discarded by
     // onText(), stripping raw tags cleanly without executing or displaying them.
-    parser.flags = MD_DIALECT_GITHUB | MD_FLAG_HIGHLIGHT;
+    parser.flags = MD_DIALECT_GITHUB | MD_FLAG_HIGHLIGHT
+                 | (options.hardSoftBreaks ? MD_FLAG_HARD_SOFT_BREAKS : 0u);
     parser.enter_block = onEnterBlock;
     parser.leave_block = onLeaveBlock;
     parser.enter_span = onEnterSpan;

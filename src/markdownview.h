@@ -27,6 +27,9 @@ public:
     void zoomOut();
     void resetZoom();
 
+    bool hardSoftBreaks() const { return m_hardSoftBreaks; }
+    void setHardSoftBreaks(bool enabled);
+
     int effectiveColumnWidth() const;
     int sideMarginForWidth(int totalWidth) const;
     int currentScrollY() const;
@@ -36,6 +39,7 @@ public:
     void scrollPages(int pages);
     void scrollToTopSmooth();
     void scrollToBottomSmooth();
+    bool handleWheelEvent(QWheelEvent *event);
 
     void setSearchQuery(const QString &query);
     void findNext();
@@ -53,6 +57,7 @@ signals:
     void codeCopied();
 
 protected:
+    bool event(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -81,6 +86,7 @@ private:
     ThemePalette m_palette;
     int m_radius = 0;
     double m_zoomFactor = 1.0;
+    bool m_hardSoftBreaks = true;
 
     QString m_markdown;
     QString m_baseDirectory;

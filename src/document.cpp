@@ -3,6 +3,53 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QUrl>
+
+QString DocumentController::resolveClipboardFilePath(const QString &rawText)
+{
+    const QString trimmed = rawText.trimmed();
+    if (trimmed.isEmpty() || trimmed.contains(QLatin1Char('\n')) || trimmed.contains(QLatin1Char('\r')))
+        return {};
+
+    QString candidate = trimmed;
+    if (candidate.size() >= 2) {
+        const QChar first = candidate.front();
+        const QChar last = candidate.back();
+        if ((first == QLatin1Char('"') && last == QLatin1Char('"'))
+            || (first == QLatin1Char('\'') && last == QLatin1Char('\''))
+            || (first == QLatin1Char('`') && last == QLatin1Char('`'))) {
+            candidate = candidate.mid(1, candidate.size() - 2).trimmed();
+        }
+    }
+
+    if (candidate.startsWith(QLatin1String("file://"), Qt::CaseInsensitive)) {
+        const QUrl url(candidate);
+        if (!url.isLocalFile())
+            return {};
+        candidate = url.toLocalFile();
+    }
+
+    auto checkExisting = [](QString path) -> QString {
+        if (path.startsWith(QLatin1String("~/")))
+            path = QDir::homePath() + path.mid(1);
+        const QFileInfo info(path);
+        if (info.exists() && info.isFile())
+            return info.canonicalFilePath();
+        return {};
+    };
+
+    if (const QString direct = checkExisting(candidate); !direct.isEmpty())
+        return direct;
+
+    // Strip trailing :line or :line:col suffixes common in agent TUI / compiler output.
+    static const QRegularExpression lineColRe(QStringLiteral(R"(:(\d+)(?::\d+)?$)"));
+    const QRegularExpressionMatch m = lineColRe.match(candidate);
+    if (m.hasMatch())
+        return checkExisting(candidate.left(m.capturedStart()));
+
+    return {};
+}
 
 DocumentController::DocumentController(QObject *parent)
     : QObject(parent)

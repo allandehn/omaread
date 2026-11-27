@@ -36,6 +36,7 @@ public:
     bool goBack(int currentScrollY);
     bool goForward(int currentScrollY);
 
+    static QString resolveClipboardFilePath(const QString &rawText);
     static constexpr qint64 maxFileBytes() { return 50LL * 1024LL * 1024LL; }
 
 signals:

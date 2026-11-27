@@ -22,10 +22,13 @@ void printUsage()
         "omaread 0.1.0 - Fast, minimal, theme-aware Omarchy Markdown viewer\n\n"
         "Usage: omaread [options] [file]\n\n"
         "Arguments:\n"
-        "  [file]         Markdown file to open, or '-' to read from stdin\n\n"
+        "  [file]                  Markdown file to open, or '-' to read from stdin\n\n"
         "Options:\n"
-        "  -h, --help     Show this help and exit\n"
-        "  -v, --version  Show version information and exit\n",
+        "  -c, --clipboard         Open Markdown path or content from clipboard\n"
+        "  --commonmark            Use CommonMark soft line breaks instead of hard breaks\n"
+        "  --soft-wraps            Alias for --commonmark\n"
+        "  -h, --help              Show this help and exit\n"
+        "  -v, --version           Show version information and exit\n",
         stdout);
 }
 
@@ -77,6 +80,18 @@ int main(int argc, char *argv[])
     parser.setApplicationDescription(QStringLiteral("Minimal, theme-aware Omarchy Markdown viewer"));
     parser.addHelpOption();
     parser.addVersionOption();
+    const QCommandLineOption clipboardOpt(
+        {QStringLiteral("c"), QStringLiteral("clipboard")},
+        QStringLiteral("Open Markdown file path or content from clipboard"));
+    const QCommandLineOption commonmarkOpt(
+        QStringLiteral("commonmark"),
+        QStringLiteral("Use CommonMark soft line breaks instead of hard breaks"));
+    const QCommandLineOption softWrapsOpt(
+        QStringLiteral("soft-wraps"),
+        QStringLiteral("Alias for --commonmark"));
+    parser.addOption(clipboardOpt);
+    parser.addOption(commonmarkOpt);
+    parser.addOption(softWrapsOpt);
     parser.addPositionalArgument(QStringLiteral("file"),
                                  QStringLiteral("Markdown file to open, or '-' to read from stdin"),
                                  QStringLiteral("[file]"));
@@ -87,6 +102,8 @@ int main(int argc, char *argv[])
 
     Theme theme;
     MainWindow window(theme, translator);
+    if (parser.isSet(commonmarkOpt) || parser.isSet(softWrapsOpt))
+        window.view()->setHardSoftBreaks(false);
 
     const QStringList args = parser.positionalArguments();
     const QString target = args.isEmpty() ? QString() : args.constFirst();
@@ -98,6 +115,8 @@ int main(int argc, char *argv[])
             window.documentController().loadStdin(data);
     } else if (!target.isEmpty()) {
         window.documentController().loadFile(target);
+    } else if (parser.isSet(clipboardOpt)) {
+        window.scheduleOpenFromClipboard();
     } else if (!isatty(STDIN_FILENO)) {
         bool overflowed = false;
         const QByteArray data = readCappedStdin(DocumentController::maxFileBytes(), overflowed);

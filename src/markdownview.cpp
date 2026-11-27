@@ -89,7 +89,7 @@ MarkdownView::MarkdownView(QWidget *parent)
 
 int MarkdownView::effectiveColumnWidth() const
 {
-    return std::clamp(static_cast<int>(std::lround(kBaseColumnWidth * m_zoomFactor)), 460, 1280);
+    return kBaseColumnWidth;
 }
 
 int MarkdownView::sideMarginForWidth(int totalWidth) const
@@ -218,6 +218,7 @@ void MarkdownView::rebuildDocument(bool preserveScroll, int targetScrollY)
     opts.baseDirectory = m_baseDirectory;
     opts.zoomFactor = m_zoomFactor;
     opts.maxImageWidth = std::max(240, effectiveColumnWidth() - 16);
+    opts.hardSoftBreaks = m_hardSoftBreaks;
 
     RenderedDocument rendered = m_renderer.render(m_markdown, m_palette, opts);
     m_frames = std::move(rendered.frames);
@@ -292,13 +293,21 @@ void MarkdownView::scrollToBottomSmooth()
     smoothScrollTo(verticalScrollBar()->maximum());
 }
 
+void MarkdownView::setHardSoftBreaks(bool enabled)
+{
+    if (m_hardSoftBreaks == enabled)
+        return;
+    m_hardSoftBreaks = enabled;
+    if (!m_markdown.isEmpty())
+        rebuildDocument(true, -1);
+}
+
 void MarkdownView::zoomIn()
 {
     const double next = std::min(2.5, std::round((m_zoomFactor + 0.1) * 10.0) / 10.0);
     if (qFuzzyCompare(next, m_zoomFactor))
         return;
     m_zoomFactor = next;
-    updateViewportMargins();
     rebuildDocument(true, -1);
 }
 
@@ -308,7 +317,6 @@ void MarkdownView::zoomOut()
     if (qFuzzyCompare(next, m_zoomFactor))
         return;
     m_zoomFactor = next;
-    updateViewportMargins();
     rebuildDocument(true, -1);
 }
 
@@ -317,7 +325,6 @@ void MarkdownView::resetZoom()
     if (qFuzzyCompare(m_zoomFactor, 1.0))
         return;
     m_zoomFactor = 1.0;
-    updateViewportMargins();
     rebuildDocument(true, -1);
 }
 
@@ -654,7 +661,11 @@ void MarkdownView::updateHoverCopyButton(const QPoint &viewportPos)
 bool MarkdownView::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == viewport()) {
-        if (event->type() == QEvent::MouseMove) {
+        if (event->type() == QEvent::Wheel) {
+            auto *we = static_cast<QWheelEvent *>(event);
+            if (we->modifiers() & Qt::ControlModifier)
+                return handleWheelEvent(we);
+        } else if (event->type() == QEvent::MouseMove) {
             auto *me = static_cast<QMouseEvent *>(event);
             updateHoverCopyButton(me->position().toPoint());
         } else if (event->type() == QEvent::Leave) {
@@ -724,9 +735,55 @@ void MarkdownView::mouseDoubleClickEvent(QMouseEvent *event)
     QTextBrowser::mouseDoubleClickEvent(event);
 }
 
+bool MarkdownView::handleWheelEvent(QWheelEvent *event)
+{
+    m_scrollAnim.stop();
+    if (event->modifiers() & Qt::ControlModifier) {
+        if (event->angleDelta().y() > 0)
+            zoomIn();
+        else if (event->angleDelta().y() < 0)
+            zoomOut();
+        event->accept();
+        return true;
+    }
+
+    const int pixelDy = event->pixelDelta().y();
+    const int angleDy = event->angleDelta().y();
+    int delta = 0;
+    if (pixelDy != 0)
+        delta = -pixelDy;
+    else if (angleDy != 0)
+        delta = -static_cast<int>(std::lround((angleDy / 120.0) * QApplication::wheelScrollLines() * 24.0));
+
+    if (delta != 0) {
+        verticalScrollBar()->setValue(verticalScrollBar()->value() + delta);
+        event->accept();
+        return true;
+    }
+    return false;
+}
+
+bool MarkdownView::event(QEvent *event)
+{
+    if (event->type() == QEvent::Wheel) {
+        auto *we = static_cast<QWheelEvent *>(event);
+        if ((we->modifiers() & Qt::ControlModifier)
+            || !viewport()->geometry().contains(we->position().toPoint())) {
+            if (handleWheelEvent(we))
+                return true;
+        }
+    }
+    return QTextBrowser::event(event);
+}
+
 void MarkdownView::wheelEvent(QWheelEvent *event)
 {
     m_scrollAnim.stop();
+    if ((event->modifiers() & Qt::ControlModifier)
+        || !viewport()->geometry().contains(event->position().toPoint())) {
+        if (handleWheelEvent(event))
+            return;
+    }
     QTextBrowser::wheelEvent(event);
 }
 

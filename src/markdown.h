@@ -51,6 +51,7 @@ struct MarkdownRenderOptions {
     QString baseDirectory;
     double zoomFactor = 1.0;
     int maxImageWidth = 720;
+    bool hardSoftBreaks = true;
     QString sansFontFamily;
     QString monoFontFamily;
 };

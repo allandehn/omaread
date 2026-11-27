@@ -8,13 +8,17 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QEvent>
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QScrollBar>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
 
@@ -175,6 +179,7 @@ void MainWindow::setupShortcuts()
 
     bindAlways(QKeySequence::Copy, [this] { copySelectionOrFocused(); });
     bindAlways(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), [this] { copyRawMarkdown(); });
+    bindAlways(QKeySequence::Paste, [this] { pasteOrOpenClipboard(); });
 
     bindAlways(QKeySequence::ZoomIn, [this] { m_view->zoomIn(); });
     bindAlways(QKeySequence(Qt::CTRL | Qt::Key_Equal), [this] { m_view->zoomIn(); });
@@ -283,6 +288,51 @@ void MainWindow::copyRawMarkdown()
     layoutOverlays();
 }
 
+void MainWindow::pasteOrOpenClipboard()
+{
+    if (auto *edit = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+        edit->paste();
+        return;
+    }
+    openFromClipboard();
+}
+
+void MainWindow::openFromClipboard()
+{
+    m_pendingClipboardOpen = false;
+    const QClipboard *cb = QApplication::clipboard();
+    QString text = cb->text(QClipboard::Clipboard);
+    if (text.isEmpty() && cb->supportsSelection())
+        text = cb->text(QClipboard::Selection);
+
+    if (text.trimmed().isEmpty()) {
+        m_toast->showMessage(tr("Clipboard is empty"), 2000);
+        layoutOverlays();
+        return;
+    }
+
+    const QString filePath = DocumentController::resolveClipboardFilePath(text);
+    if (!filePath.isEmpty()) {
+        m_doc.loadFile(filePath, m_view->currentScrollY(), true);
+        return;
+    }
+
+    m_doc.loadMarkdownText(text, {}, tr("Clipboard"));
+    m_toast->showMessage(tr("Previewing clipboard Markdown"), 1600);
+    layoutOverlays();
+}
+
+void MainWindow::scheduleOpenFromClipboard()
+{
+    m_pendingClipboardOpen = true;
+    // Wayland grants clipboard reads once the window activates; keep a short
+    // fallback timer for offscreen or non-activating environments.
+    QTimer::singleShot(120, this, [this] {
+        if (m_pendingClipboardOpen)
+            openFromClipboard();
+    });
+}
+
 void MainWindow::onLinkActivated(const QUrl &url)
 {
     const QString scheme = url.scheme().toLower();
@@ -351,10 +401,24 @@ void MainWindow::layoutOverlays()
                   std::max(margin, height() - m_toast->height() - 20));
 }
 
+bool MainWindow::event(QEvent *event)
+{
+    if (event->type() == QEvent::WindowActivate && m_pendingClipboardOpen)
+        openFromClipboard();
+    return QWidget::event(event);
+}
+
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     layoutOverlays();
+}
+
+void MainWindow::wheelEvent(QWheelEvent *event)
+{
+    if (m_view->isVisible() && m_view->handleWheelEvent(event))
+        return;
+    QWidget::wheelEvent(event);
 }
 
 void MainWindow::paintEvent(QPaintEvent *event)
