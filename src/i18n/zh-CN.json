@@ -1,7 +1,7 @@
 {
-  "%1  Open file": "%1  打开文件",
+  "Open file  %1": "打开文件  %1",
   "Drop a Markdown file (%1) here": "将 Markdown 文件（%1）拖放到此处",
-  "%1  Paste path or Markdown from clipboard": "%1  从剪贴板粘贴路径或 Markdown",
+  "Paste path or Markdown from clipboard  %1": "从剪贴板粘贴路径或 Markdown  %1",
   "Find in document…": "在文档中查找…",
   "No matches": "无匹配项",
   "%1 of %2": "%1 / %2",
@@ -29,6 +29,7 @@
   "Copy": "复制",
   "Copied": "已复制",
   "Copied code": "已复制代码",
+  "Copy text": "复制文本",
   "Copied raw Markdown": "已复制原始 Markdown",
   "Copied selection": "已复制选中内容",
   "Markdown files": "Markdown 文件",

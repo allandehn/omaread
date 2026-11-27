@@ -1,7 +1,7 @@
 {
-  "%1  Open file": "%1  ファイルを開く",
+  "Open file  %1": "ファイルを開く  %1",
   "Drop a Markdown file (%1) here": "Markdown ファイル（%1）をここにドロップ",
-  "%1  Paste path or Markdown from clipboard": "%1  クリップボードからパスまたは Markdown を貼り付け",
+  "Paste path or Markdown from clipboard  %1": "クリップボードからパスまたは Markdown を貼り付け  %1",
   "Find in document…": "ドキュメント内を検索…",
   "No matches": "一致なし",
   "%1 of %2": "%1 / %2",
@@ -29,6 +29,7 @@
   "Copy": "コピー",
   "Copied": "コピー済み",
   "Copied code": "コードをコピーしました",
+  "Copy text": "テキストをコピー",
   "Copied raw Markdown": "元の Markdown をコピーしました",
   "Copied selection": "選択範囲をコピーしました",
   "Markdown files": "Markdown ファイル",

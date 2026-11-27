@@ -131,7 +131,8 @@ private slots:
             QVERIFY(writeFileBytes(langFile, code.toUtf8() + "\n"));
             QTRY_COMPARE(translator.language(), code);
             QVERIFY(!translator.translate("Main", "Keyboard Shortcuts").isEmpty());
-            QVERIFY(!translator.translate("Main", "%1  Open file").isEmpty());
+            QVERIFY(!translator.translate("Main", "Open file  %1").isEmpty());
+            QVERIFY(!translator.translate("Main", "Copy text").isEmpty());
             QVERIFY(!translator.translate("Main", "Drop a Markdown file (%1) here").isEmpty());
         }
     }
@@ -689,20 +690,28 @@ private slots:
 
         QSignalSpy copySpy(view, &MarkdownView::codeCopied);
 
-        // Normal click on the copy icon copies plain code (no fences).
         const QRect copyRect = view->copyButtonViewportRect(0);
         QVERIFY(copyRect.isValid());
         const QPoint clickPos = copyRect.center();
+
+        // Hovering the copy icon shows "Copy text", flipping to "Copy raw Markdown" while Shift is held.
+        QMouseEvent hoverMove(QEvent::MouseMove, QPointF(clickPos), view->viewport()->mapToGlobal(QPointF(clickPos)),
+                              Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(), &hoverMove);
+        QCOMPARE(view->activeCopyHoverText(), QStringLiteral("Copy text"));
+
+        QTest::keyPress(view, Qt::Key_Shift);
+        QCOMPARE(view->isShiftHeld(), true);
+        QCOMPARE(view->activeCopyHoverText(), QStringLiteral("Copy raw Markdown"));
+        QTest::keyRelease(view, Qt::Key_Shift);
+        QCOMPARE(view->isShiftHeld(), false);
+        QCOMPARE(view->activeCopyHoverText(), QStringLiteral("Copy text"));
+
+        // Normal click on the copy icon copies plain code (no fences).
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, clickPos);
         QCOMPARE(copySpy.count(), 1);
         QCOMPARE(copySpy.at(0).at(0).toBool(), false);
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("print(\"hi\")"));
-
-        // Pressing Shift anywhere in the window flips Shift-held mode for all code blocks.
-        QTest::keyPress(view, Qt::Key_Shift);
-        QCOMPARE(view->isShiftHeld(), true);
-        QTest::keyRelease(view, Qt::Key_Shift);
-        QCOMPARE(view->isShiftHeld(), false);
 
         // Shift+click copies the fenced raw Markdown code block.
         QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ShiftModifier, clickPos);

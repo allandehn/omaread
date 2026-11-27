@@ -335,6 +335,21 @@ void MarkdownView::setThemeState(const ThemePalette &palette, int radius)
         viewport()->update();
 }
 
+void MarkdownView::setCopyHoverStrings(const QString &copyText, const QString &copyRawMarkdown)
+{
+    m_copyTextTooltip = copyText;
+    m_copyRawTooltip = copyRawMarkdown;
+    if (m_hoveredCopyFrame >= 0 && viewport())
+        viewport()->update();
+}
+
+QString MarkdownView::activeCopyHoverText() const
+{
+    if (m_hoveredCopyFrame < 0 || m_copiedCodeFrame == m_hoveredCopyFrame)
+        return {};
+    return m_shiftHeld ? m_copyRawTooltip : m_copyTextTooltip;
+}
+
 void MarkdownView::setMarkdownContent(const QString &markdown, const QString &baseDirectory,
                                       bool preserveScroll, int targetScrollY)
 {
@@ -825,6 +840,7 @@ void MarkdownView::paintEvent(QPaintEvent *event)
     overlay.translate(-scrollX, -scrollY);
 
     const int btnRadius = std::min(4, m_radius);
+    QRectF hoveredCopyDocRect;
     for (int i = 0; i < m_frames.size(); ++i) {
         const auto &df = m_frames.at(i);
         if (df.kind != DecoratedFrame::Kind::CodeBlock || !df.frame)
@@ -864,6 +880,9 @@ void MarkdownView::paintEvent(QPaintEvent *event)
         const bool isHovered = (m_hoveredCopyFrame == i);
         const QRectF btnDraw = copyRect.adjusted(0.5, 0.5, -0.5, -0.5);
 
+        if (isHovered && !isCopied)
+            hoveredCopyDocRect = copyRect;
+
         if (isCopied) {
             overlay.setBrush(Theme::blend(m_palette.codeBackground, m_palette.green, 0.16));
             overlay.setPen(QPen(m_palette.green, 1.0));
@@ -894,6 +913,33 @@ void MarkdownView::paintEvent(QPaintEvent *event)
             const QRectF iconRect(copyRect.center().x() - 7.0, copyRect.center().y() - 7.0, 14.0, 14.0);
             renderSvgIcon(overlay, iconRect, copyPagesSvg(iconColor));
         }
+    }
+
+    if (hoveredCopyDocRect.isValid()) {
+        const QString tip = m_shiftHeld ? m_copyRawTooltip : m_copyTextTooltip;
+        QFont tipFont(MarkdownRenderer::resolvedSansFontFamily());
+        tipFont.setPointSizeF(9.0);
+        tipFont.setWeight(QFont::Medium);
+        const QFontMetricsF fm(tipFont);
+        const qreal tipW = std::ceil(fm.horizontalAdvance(tip)) + 16.0;
+        const qreal tipH = 22.0;
+
+        qreal tipX = hoveredCopyDocRect.right() - tipW;
+        tipX = std::clamp(tipX,
+                          scrollX + 6.0,
+                          std::max(scrollX + 6.0, scrollX + viewport()->width() - 6.0 - tipW));
+
+        qreal tipY = hoveredCopyDocRect.top() - tipH - 6.0;
+        if (tipY < scrollY + 6.0)
+            tipY = hoveredCopyDocRect.bottom() + 6.0;
+
+        const QRectF tipRect(tipX, tipY, tipW, tipH);
+        overlay.setBrush(m_palette.overlayBackground);
+        overlay.setPen(QPen(m_shiftHeld ? m_palette.orange : m_palette.overlayBorder, 1.0));
+        overlay.drawRoundedRect(tipRect.adjusted(0.5, 0.5, -0.5, -0.5), btnRadius, btnRadius);
+        overlay.setFont(tipFont);
+        overlay.setPen(m_shiftHeld ? m_palette.orange : m_palette.brightForeground);
+        overlay.drawText(tipRect, Qt::AlignCenter, tip);
     }
 }
 

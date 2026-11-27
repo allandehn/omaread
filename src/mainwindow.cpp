@@ -498,6 +498,7 @@ void MainWindow::applyTranslations()
     m_emptyState->retranslate();
     m_findPill->retranslate();
     m_shortcutsOverlay->retranslate();
+    m_view->setCopyHoverStrings(tr("Copy text"), tr("Copy raw Markdown"));
     layoutOverlays();
 }
 

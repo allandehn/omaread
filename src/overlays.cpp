@@ -569,10 +569,10 @@ void EmptyStateWidget::refreshContent()
                  text.toHtmlEscaped());
     };
 
-    m_openRow->setText(tr("%1  Open file").arg(keySpan(QStringLiteral("Ctrl + O"))));
+    m_openRow->setText(tr("Open file  %1").arg(keySpan(QStringLiteral("Ctrl + O"))));
     m_dropRow->setText(tr("Drop a Markdown file (%1) here").arg(codeSpan(QStringLiteral(".md"))));
     m_pasteRow->setText(
-        tr("%1  Paste path or Markdown from clipboard")
+        tr("Paste path or Markdown from clipboard  %1")
             .arg(keySpan(QStringLiteral("Super + V")) + QStringLiteral(" / ")
                  + keySpan(QStringLiteral("Ctrl + V"))));
     m_cliRow->setText(codeSpan(QStringLiteral("omaread --help")));

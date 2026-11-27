@@ -1,7 +1,7 @@
 {
-  "%1  Open file": "%1  Datei öffnen",
+  "Open file  %1": "Datei öffnen  %1",
   "Drop a Markdown file (%1) here": "Markdown-Datei (%1) hier ablegen",
-  "%1  Paste path or Markdown from clipboard": "%1  Pfad oder Markdown aus Zwischenablage einfügen",
+  "Paste path or Markdown from clipboard  %1": "Pfad oder Markdown aus Zwischenablage einfügen  %1",
   "Find in document…": "Im Dokument suchen…",
   "No matches": "Keine Treffer",
   "%1 of %2": "%1 von %2",
@@ -30,6 +30,7 @@
   "Copy": "Kopieren",
   "Copied": "Kopiert",
   "Copied code": "Code kopiert",
+  "Copy text": "Text kopieren",
   "Copied raw Markdown": "Rohes Markdown kopiert",
   "Copied selection": "Auswahl kopiert",
   "Markdown files": "Markdown-Dateien",

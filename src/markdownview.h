@@ -59,6 +59,7 @@ public:
     void setMarkdownContent(const QString &markdown, const QString &baseDirectory,
                             bool preserveScroll = false, int targetScrollY = -1);
     void setThemeState(const ThemePalette &palette, int radius);
+    void setCopyHoverStrings(const QString &copyText, const QString &copyRawMarkdown);
 
     double zoomFactor() const { return m_zoomFactor; }
     void zoomIn();
@@ -75,6 +76,7 @@ public:
     qreal scrollBarOpacity() const;
     bool isShiftHeld() const { return m_shiftHeld; }
     QRect copyButtonViewportRect(int codeBlockIndex) const;
+    QString activeCopyHoverText() const;
 
     void scrollLines(int lines);
     void scrollPages(int pages);
@@ -155,5 +157,7 @@ private:
     int m_copiedCodeFrame = -1;
     bool m_shiftHeld = false;
     bool m_pressedCopyButton = false;
+    QString m_copyTextTooltip = QStringLiteral("Copy text");
+    QString m_copyRawTooltip = QStringLiteral("Copy raw Markdown");
     QString m_lastHoveredLink;
 };

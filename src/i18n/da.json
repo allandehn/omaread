@@ -1,7 +1,7 @@
 {
-  "%1  Open file": "%1  Åbn fil",
+  "Open file  %1": "Åbn fil  %1",
   "Drop a Markdown file (%1) here": "Træk en Markdown-fil (%1) hertil",
-  "%1  Paste path or Markdown from clipboard": "%1  Indsæt sti eller Markdown fra udklipsholder",
+  "Paste path or Markdown from clipboard  %1": "Indsæt sti eller Markdown fra udklipsholder  %1",
   "Find in document…": "Søg i dokument…",
   "No matches": "Ingen træf",
   "%1 of %2": "%1 af %2",
@@ -30,6 +30,7 @@
   "Copy": "Kopiér",
   "Copied": "Kopieret",
   "Copied code": "Kode kopieret",
+  "Copy text": "Kopiér tekst",
   "Copied raw Markdown": "Rå Markdown kopieret",
   "Copied selection": "Markering kopieret",
   "Markdown files": "Markdown-filer",
