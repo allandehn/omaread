@@ -481,23 +481,41 @@ void ToastPill::showMessage(const QString &text, int durationMs)
 }
 
 EmptyStateWidget::EmptyStateWidget(QWidget *parent)
-    : QWidget(parent)
+    : QWidget(parent),
+      m_palette(Theme::defaultPalette())
 {
     auto *layout = new QVBoxLayout(this);
     layout->setAlignment(Qt::AlignCenter);
-    layout->setSpacing(10);
+    layout->setSpacing(8);
     layout->setContentsMargins(32, 32, 32, 32);
 
-    m_titleLabel = new QLabel(this);
-    m_titleLabel->setAlignment(Qt::AlignCenter);
-    m_titleLabel->setWordWrap(true);
+    auto makeRowLabel = [this]() {
+        auto *lbl = new QLabel(this);
+        lbl->setTextFormat(Qt::RichText);
+        lbl->setAlignment(Qt::AlignCenter);
+        lbl->setWordWrap(true);
+        return lbl;
+    };
 
-    m_hintLabel = new QLabel(this);
-    m_hintLabel->setAlignment(Qt::AlignCenter);
-    m_hintLabel->setWordWrap(true);
+    auto makeOrLabel = [this]() {
+        auto *lbl = new QLabel(this);
+        lbl->setAlignment(Qt::AlignCenter);
+        m_orLabels.append(lbl);
+        return lbl;
+    };
 
-    layout->addWidget(m_titleLabel);
-    layout->addWidget(m_hintLabel);
+    m_openRow = makeRowLabel();
+    m_dropRow = makeRowLabel();
+    m_pasteRow = makeRowLabel();
+    m_cliRow = makeRowLabel();
+
+    layout->addWidget(m_openRow);
+    layout->addWidget(makeOrLabel());
+    layout->addWidget(m_dropRow);
+    layout->addWidget(makeOrLabel());
+    layout->addWidget(m_pasteRow);
+    layout->addWidget(makeOrLabel());
+    layout->addWidget(m_cliRow);
 
     m_helpButton = new QPushButton(this);
     m_helpButton->setObjectName(QStringLiteral("EmptyHelpButton"));
@@ -508,14 +526,66 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
     connect(m_helpButton, &QPushButton::clicked, this, &EmptyStateWidget::helpRequested);
 
     retranslate();
-    applyTheme(Theme::defaultPalette(), 0);
+    applyTheme(m_palette, 0);
     positionHelpButton();
+}
+
+void EmptyStateWidget::refreshContent()
+{
+    const QString sansFamily = MarkdownRenderer::resolvedSansFontFamily();
+    QString monoHtmlFamily = MarkdownRenderer::resolvedMonoFontFamily();
+    monoHtmlFamily.remove(QLatin1Char('\'')).remove(QLatin1Char('"'));
+
+    auto keySpan = [&](const QString &text) {
+        return QStringLiteral(
+                   "<span style=\"font-family: '%1'; background-color: %2; color: %3;\">&nbsp;%4&nbsp;</span>")
+            .arg(monoHtmlFamily,
+                 m_palette.inlineCodeBackground.name(),
+                 m_palette.accent.name(),
+                 text.toHtmlEscaped());
+    };
+
+    auto codeSpan = [&](const QString &text) {
+        return QStringLiteral(
+                   "<span style=\"font-family: '%1'; background-color: %2; color: %3;\">&nbsp;%4&nbsp;</span>")
+            .arg(monoHtmlFamily,
+                 m_palette.inlineCodeBackground.name(),
+                 m_palette.foreground.name(),
+                 text.toHtmlEscaped());
+    };
+
+    m_openRow->setText(tr("%1 — Open file").arg(keySpan(QStringLiteral("Ctrl + O"))));
+    m_dropRow->setText(tr("Drop a Markdown file (%1) here").arg(codeSpan(QStringLiteral(".md"))));
+    m_pasteRow->setText(
+        tr("%1 — Paste path or Markdown from clipboard")
+            .arg(keySpan(QStringLiteral("Super + V")) + QStringLiteral(" / ")
+                 + keySpan(QStringLiteral("Ctrl + V"))));
+    m_cliRow->setText(
+        tr("Run %1 from the command line to see more options").arg(codeSpan(QStringLiteral("omaread --help"))));
+
+    const QString orText = tr("or");
+    const QString orStyle =
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 12px;")
+            .arg(m_palette.darkForeground.name(), qssFontFamily(sansFamily));
+    for (QLabel *lbl : m_orLabels) {
+        lbl->setText(orText);
+        lbl->setStyleSheet(orStyle);
+    }
+
+    const QString rowStyle =
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 15px;")
+            .arg(m_palette.foreground.name(), qssFontFamily(sansFamily));
+    m_openRow->setStyleSheet(rowStyle);
+    m_dropRow->setStyleSheet(rowStyle);
+    m_pasteRow->setStyleSheet(rowStyle);
+    m_cliRow->setStyleSheet(
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 13.5px;")
+            .arg(m_palette.darkForeground.name(), qssFontFamily(sansFamily)));
 }
 
 void EmptyStateWidget::retranslate()
 {
-    m_titleLabel->setText(tr("Drop a Markdown file or press Ctrl+O"));
-    m_hintLabel->setText(tr("Or pipe Markdown via stdin: cat notes.md | omaread"));
+    refreshContent();
     m_helpButton->setToolTip(tr("Keyboard Shortcuts") + QStringLiteral(" (?)"));
     positionHelpButton();
 }
@@ -536,18 +606,13 @@ void EmptyStateWidget::positionHelpButton()
 
 void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
 {
-    const QString sansFamily = MarkdownRenderer::resolvedSansFontFamily();
-    const QString monoFamily = MarkdownRenderer::resolvedMonoFontFamily();
-    const int btnRadius = std::min(6, std::max(3, radius));
+    m_palette = palette;
+    m_radius = radius;
+    const int btnRadius = std::min(6, std::max(3, m_radius));
 
-    m_titleLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-family: '%2'; font-size: 16px; font-weight: 500;")
-            .arg(palette.foreground.name(), qssFontFamily(sansFamily)));
-    m_hintLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-family: '%2'; font-size: 13px;")
-            .arg(palette.darkForeground.name(), qssFontFamily(monoFamily)));
+    refreshContent();
 
-    m_helpButton->setIcon(renderHelpSvgIcon(palette.darkForeground));
+    m_helpButton->setIcon(renderHelpSvgIcon(m_palette.darkForeground));
     m_helpButton->setStyleSheet(
         QStringLiteral(
             "#EmptyHelpButton {"
@@ -560,7 +625,7 @@ void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
             "  border-color: %3;"
             "}")
             .arg(QString::number(btnRadius),
-                 palette.inlineCodeBackground.name(),
-                 palette.border.name()));
+                 m_palette.inlineCodeBackground.name(),
+                 m_palette.border.name()));
     positionHelpButton();
 }

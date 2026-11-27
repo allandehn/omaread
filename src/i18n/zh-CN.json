@@ -1,6 +1,9 @@
 {
-  "Drop a Markdown file or press Ctrl+O": "拖放 Markdown 文件到此处，或按 Ctrl+O",
-  "Or pipe Markdown via stdin: cat notes.md | omaread": "或通过标准输入传入：cat notes.md | omaread",
+  "%1 — Open file": "%1 — 打开文件",
+  "or": "或",
+  "Drop a Markdown file (%1) here": "将 Markdown 文件（%1）拖放到此处",
+  "%1 — Paste path or Markdown from clipboard": "%1 — 从剪贴板粘贴路径或 Markdown",
+  "Run %1 from the command line to see more options": "在命令行运行 %1 以查看更多选项",
   "Find in document…": "在文档中查找…",
   "No matches": "无匹配项",
   "%1 of %2": "%1 / %2",

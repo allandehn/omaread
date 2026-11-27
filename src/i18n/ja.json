@@ -1,6 +1,9 @@
 {
-  "Drop a Markdown file or press Ctrl+O": "Markdown ファイルをドロップするか Ctrl+O を押してください",
-  "Or pipe Markdown via stdin: cat notes.md | omaread": "または標準入力から渡します: cat notes.md | omaread",
+  "%1 — Open file": "%1 — ファイルを開く",
+  "or": "または",
+  "Drop a Markdown file (%1) here": "Markdown ファイル（%1）をここにドロップ",
+  "%1 — Paste path or Markdown from clipboard": "%1 — クリップボードからパスまたは Markdown を貼り付け",
+  "Run %1 from the command line to see more options": "その他のオプションはコマンドラインから %1 を実行してください",
   "Find in document…": "ドキュメント内を検索…",
   "No matches": "一致なし",
   "%1 of %2": "%1 / %2",

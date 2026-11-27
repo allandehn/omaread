@@ -131,7 +131,8 @@ private slots:
             QVERIFY(writeFileBytes(langFile, code.toUtf8() + "\n"));
             QTRY_COMPARE(translator.language(), code);
             QVERIFY(!translator.translate("Main", "Keyboard Shortcuts").isEmpty());
-            QVERIFY(!translator.translate("Main", "Drop a Markdown file or press Ctrl+O").isEmpty());
+            QVERIFY(!translator.translate("Main", "%1 — Open file").isEmpty());
+            QVERIFY(!translator.translate("Main", "Drop a Markdown file (%1) here").isEmpty());
         }
     }
 

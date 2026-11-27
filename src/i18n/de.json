@@ -1,6 +1,9 @@
 {
-  "Drop a Markdown file or press Ctrl+O": "Markdown-Datei hier ablegen oder Strg+O drücken",
-  "Or pipe Markdown via stdin: cat notes.md | omaread": "Oder per stdin übergeben: cat notes.md | omaread",
+  "%1 — Open file": "%1 — Datei öffnen",
+  "or": "oder",
+  "Drop a Markdown file (%1) here": "Markdown-Datei (%1) hier ablegen",
+  "%1 — Paste path or Markdown from clipboard": "%1 — Pfad oder Markdown aus Zwischenablage einfügen",
+  "Run %1 from the command line to see more options": "%1 in der Kommandozeile ausführen, um weitere Optionen zu sehen",
   "Find in document…": "Im Dokument suchen…",
   "No matches": "Keine Treffer",
   "%1 of %2": "%1 von %2",
