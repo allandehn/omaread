@@ -11,12 +11,157 @@
 #include <QPointer>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QStyle>
+#include <QStyleOptionSlider>
 #include <QTextBlock>
 #include <QTextFrame>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
+
+FadingScrollBar::FadingScrollBar(QWidget *parent)
+    : QScrollBar(Qt::Vertical, parent)
+{
+    setAutoFillBackground(false);
+
+    connect(&m_fadeAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_opacity = v.toReal();
+        update();
+    });
+
+    m_holdTimer.setSingleShot(true);
+    connect(&m_holdTimer, &QTimer::timeout, this, &FadingScrollBar::startFadeOut);
+}
+
+void FadingScrollBar::setColors(const QColor &thumb, const QColor &hover, int radius)
+{
+    m_thumbColor = thumb;
+    m_hoverColor = hover;
+    m_radius = radius;
+    if (m_opacity > 0.005)
+        update();
+}
+
+void FadingScrollBar::reveal()
+{
+    if (maximum() <= minimum()) {
+        hideImmediately();
+        return;
+    }
+
+    m_holdTimer.stop();
+
+    if (m_opacity < 1.0 && !(m_fadeAnim.state() == QAbstractAnimation::Running && m_targetOpacity >= 1.0)) {
+        m_targetOpacity = 1.0;
+        m_fadeAnim.stop();
+        m_fadeAnim.setEasingCurve(QEasingCurve::OutCubic);
+        m_fadeAnim.setDuration(std::max(30, static_cast<int>(std::lround(kFadeInMs * (1.0 - m_opacity)))));
+        m_fadeAnim.setStartValue(m_opacity);
+        m_fadeAnim.setEndValue(1.0);
+        m_fadeAnim.start();
+    }
+
+    if (!m_hovered && !m_dragging)
+        m_holdTimer.start(kHoldMs);
+}
+
+void FadingScrollBar::startFadeOut()
+{
+    if (m_hovered || m_dragging || m_opacity <= 0.0)
+        return;
+    if (m_fadeAnim.state() == QAbstractAnimation::Running && m_targetOpacity <= 0.0)
+        return;
+
+    m_targetOpacity = 0.0;
+    m_fadeAnim.stop();
+    m_fadeAnim.setEasingCurve(QEasingCurve::InOutCubic);
+    m_fadeAnim.setDuration(std::max(40, static_cast<int>(std::lround(kFadeOutMs * m_opacity))));
+    m_fadeAnim.setStartValue(m_opacity);
+    m_fadeAnim.setEndValue(0.0);
+    m_fadeAnim.start();
+}
+
+void FadingScrollBar::hideImmediately()
+{
+    m_holdTimer.stop();
+    m_fadeAnim.stop();
+    m_targetOpacity = 0.0;
+    if (m_opacity != 0.0) {
+        m_opacity = 0.0;
+        update();
+    }
+}
+
+void FadingScrollBar::enterEvent(QEnterEvent *event)
+{
+    m_hovered = true;
+    reveal();
+    update();
+    QScrollBar::enterEvent(event);
+}
+
+void FadingScrollBar::leaveEvent(QEvent *event)
+{
+    m_hovered = false;
+    update();
+    if (!m_dragging && m_opacity > 0.0)
+        m_holdTimer.start(kHoldMs);
+    QScrollBar::leaveEvent(event);
+}
+
+void FadingScrollBar::mousePressEvent(QMouseEvent *event)
+{
+    m_dragging = true;
+    reveal();
+    QScrollBar::mousePressEvent(event);
+}
+
+void FadingScrollBar::mouseReleaseEvent(QMouseEvent *event)
+{
+    m_dragging = false;
+    if (!m_hovered && m_opacity > 0.0)
+        m_holdTimer.start(kHoldMs);
+    QScrollBar::mouseReleaseEvent(event);
+}
+
+void FadingScrollBar::sliderChange(SliderChange change)
+{
+    QScrollBar::sliderChange(change);
+    if (change == SliderRangeChange && maximum() <= minimum())
+        hideImmediately();
+}
+
+void FadingScrollBar::paintEvent(QPaintEvent *)
+{
+    if (m_opacity <= 0.005 || maximum() <= minimum())
+        return;
+
+    QStyleOptionSlider opt;
+    initStyleOption(&opt);
+    const QRect handle = style()->subControlRect(QStyle::CC_ScrollBar, &opt, QStyle::SC_ScrollBarSlider, this);
+    if (!handle.isValid() || handle.height() <= 0)
+        return;
+
+    QColor c = (m_hovered || m_dragging) ? m_hoverColor : m_thumbColor;
+    if (!c.isValid())
+        return;
+    c.setAlphaF(c.alphaF() * std::clamp(m_opacity, 0.0, 1.0));
+
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(c);
+
+    const qreal thumbWidth = std::min<qreal>(6.0, std::max<qreal>(2.0, width() - 2.0));
+    const qreal left = std::max<qreal>(0.0, width() - thumbWidth - 2.0);
+    const QRectF thumb(left, handle.top(), thumbWidth, handle.height());
+    const qreal r = std::min<qreal>(std::min(3, m_radius), thumbWidth / 2.0);
+    if (r > 0.0)
+        p.drawRoundedRect(thumb, r, r);
+    else
+        p.drawRect(thumb);
+}
 
 MarkdownView::MarkdownView(QWidget *parent)
     : QTextBrowser(parent),
@@ -29,6 +174,10 @@ MarkdownView::MarkdownView(QWidget *parent)
     setFrameShape(QFrame::NoFrame);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    m_scrollBar = new FadingScrollBar(this);
+    setVerticalScrollBar(m_scrollBar);
+
     setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     setTabChangesFocus(false);
     setMouseTracking(true);
@@ -46,6 +195,8 @@ MarkdownView::MarkdownView(QWidget *parent)
     // whenever scroll position changes so nothing smears from bit-blitting.
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
         viewport()->update();
+        if (!m_suppressScrollReveal && m_scrollBar)
+            m_scrollBar->reveal();
         if (m_hoveredCodeFrame >= 0)
             updateHoverCopyButton(viewport()->mapFromGlobal(QCursor::pos()));
     });
@@ -146,31 +297,23 @@ void MarkdownView::applyPaletteToWidget()
 
 void MarkdownView::updateScrollbarStyle()
 {
-    const int sbRadius = std::min(3, m_radius);
-    setStyleSheet(
-        QStringLiteral(
-            "QTextBrowser { background: transparent; border: none; }"
-            "QScrollBar:vertical {"
-            "  background: transparent;"
-            "  width: 8px;"
-            "  margin: 4px 2px 4px 0px;"
-            "}"
-            "QScrollBar::handle:vertical {"
-            "  background: %1;"
-            "  min-height: 28px;"
-            "  border-radius: %2px;"
-            "}"
-            "QScrollBar::handle:vertical:hover {"
-            "  background: %3;"
-            "}"
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,"
-            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {"
-            "  background: transparent;"
-            "  height: 0px;"
-            "}")
-            .arg(m_palette.muted.name(),
-                 QString::number(sbRadius),
-                 m_palette.darkForeground.name()));
+    setStyleSheet(QStringLiteral(
+        "QTextBrowser { background: transparent; border: none; }"
+        "QScrollBar:vertical {"
+        "  background: transparent;"
+        "  width: 10px;"
+        "  margin: 4px 0px 4px 0px;"
+        "}"
+        "QScrollBar::handle:vertical {"
+        "  min-height: 28px;"
+        "}"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {"
+        "  background: transparent;"
+        "  height: 0px;"
+        "}"));
+    if (m_scrollBar)
+        m_scrollBar->setColors(m_palette.muted, m_palette.darkForeground, m_radius);
 }
 
 void MarkdownView::setThemeState(const ThemePalette &palette, int radius)
@@ -227,6 +370,7 @@ void MarkdownView::rebuildDocument(bool preserveScroll, int targetScrollY)
 
     // Transfer QTextDocument ownership safely; Qt deletes its own default
     // document inside setDocument(), so track oldDoc with QPointer.
+    m_suppressScrollReveal = true;
     QPointer<QTextDocument> oldDoc(document());
     QTextDocument *newDoc = rendered.document.release();
     newDoc->setParent(this);
@@ -244,12 +388,21 @@ void MarkdownView::rebuildDocument(bool preserveScroll, int targetScrollY)
     } else {
         setScrollY(0);
     }
+    m_suppressScrollReveal = false;
+    if (!preserveScroll && targetScrollY <= 0 && m_scrollBar)
+        m_scrollBar->hideImmediately();
+
     viewport()->update();
 }
 
 int MarkdownView::currentScrollY() const
 {
     return verticalScrollBar()->value();
+}
+
+qreal MarkdownView::scrollBarOpacity() const
+{
+    return m_scrollBar ? m_scrollBar->opacity() : 0.0;
 }
 
 void MarkdownView::setScrollY(int y)
@@ -747,20 +900,10 @@ bool MarkdownView::handleWheelEvent(QWheelEvent *event)
         return true;
     }
 
-    const int pixelDy = event->pixelDelta().y();
-    const int angleDy = event->angleDelta().y();
-    int delta = 0;
-    if (pixelDy != 0)
-        delta = -pixelDy;
-    else if (angleDy != 0)
-        delta = -static_cast<int>(std::lround((angleDy / 120.0) * QApplication::wheelScrollLines() * 24.0));
-
-    if (delta != 0) {
-        verticalScrollBar()->setValue(verticalScrollBar()->value() + delta);
-        event->accept();
-        return true;
-    }
-    return false;
+    QTextBrowser::wheelEvent(event);
+    if ((event->angleDelta().y() != 0 || event->pixelDelta().y() != 0) && m_scrollBar)
+        m_scrollBar->reveal();
+    return true;
 }
 
 bool MarkdownView::event(QEvent *event)
@@ -769,8 +912,7 @@ bool MarkdownView::event(QEvent *event)
         auto *we = static_cast<QWheelEvent *>(event);
         if ((we->modifiers() & Qt::ControlModifier)
             || !viewport()->geometry().contains(we->position().toPoint())) {
-            if (handleWheelEvent(we))
-                return true;
+            return handleWheelEvent(we);
         }
     }
     return QTextBrowser::event(event);
@@ -781,10 +923,12 @@ void MarkdownView::wheelEvent(QWheelEvent *event)
     m_scrollAnim.stop();
     if ((event->modifiers() & Qt::ControlModifier)
         || !viewport()->geometry().contains(event->position().toPoint())) {
-        if (handleWheelEvent(event))
-            return;
+        handleWheelEvent(event);
+        return;
     }
     QTextBrowser::wheelEvent(event);
+    if ((event->angleDelta().y() != 0 || event->pixelDelta().y() != 0) && m_scrollBar)
+        m_scrollBar->reveal();
 }
 
 void MarkdownView::leaveEvent(QEvent *event)

@@ -519,6 +519,50 @@ private slots:
             QCOMPARE(picker.lastStartDirectory, expectedFallback);
         }
     }
+
+    void marginWheelSpeedAndScrollBarFade()
+    {
+        QString longMd;
+        for (int i = 0; i < 120; ++i)
+            longMd += QStringLiteral("Paragraph %1 with plenty of readable content to span multiple lines.\n\n").arg(i);
+
+        MarkdownView view;
+        view.resize(1280, 600);
+        view.setMarkdownContent(longMd, QDir::tempPath());
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+        // Scrollbar starts completely hidden when a fresh document opens.
+        QCOMPARE(view.scrollBarOpacity(), 0.0);
+
+        // Compare identical mouse-wheel events (pixelDelta=0, angleDelta=-120) inside
+        // the centered text pane vs. on the left margin.
+        const QPointF vpCenter(view.viewport()->width() / 2.0, view.viewport()->height() / 2.0);
+        QWheelEvent vpWheel(vpCenter, view.viewport()->mapToGlobal(vpCenter),
+                            QPoint(), QPoint(0, -120),
+                            Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(view.viewport(), &vpWheel);
+        const int deltaViewport = view.currentScrollY();
+        QVERIFY(deltaViewport > 0);
+
+        view.setScrollY(0);
+        QCOMPARE(view.currentScrollY(), 0);
+
+        const QPointF marginPos(12.0, 200.0);
+        QVERIFY(!view.viewport()->geometry().contains(marginPos.toPoint()));
+        QWheelEvent marginWheel(marginPos, view.mapToGlobal(marginPos),
+                                QPoint(), QPoint(0, -120),
+                                Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &marginWheel);
+        const int deltaMargin = view.currentScrollY();
+        QCOMPARE(deltaMargin, deltaViewport);
+
+        // Scrollbar fades in quickly on scroll, holds for ~1s, then fades back to 0.
+        QTRY_VERIFY_WITH_TIMEOUT(view.scrollBarOpacity() > 0.9, 500);
+        QTest::qWait(500);
+        QVERIFY(view.scrollBarOpacity() > 0.9);
+        QTRY_VERIFY_WITH_TIMEOUT(view.scrollBarOpacity() <= 0.01, 2000);
+    }
 };
 
 QTEST_MAIN(OmareadTests)

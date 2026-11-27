@@ -4,10 +4,48 @@
 #include "theme.h"
 
 #include <QPushButton>
+#include <QScrollBar>
 #include <QTextBrowser>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QVector>
+
+class FadingScrollBar : public QScrollBar {
+    Q_OBJECT
+
+public:
+    static constexpr int kFadeInMs = 140;
+    static constexpr int kHoldMs = 1000;
+    static constexpr int kFadeOutMs = 360;
+
+    explicit FadingScrollBar(QWidget *parent = nullptr);
+
+    void setColors(const QColor &thumb, const QColor &hover, int radius);
+    void reveal();
+    void hideImmediately();
+    qreal opacity() const { return m_opacity; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void sliderChange(SliderChange change) override;
+
+private:
+    void startFadeOut();
+
+    QColor m_thumbColor;
+    QColor m_hoverColor;
+    int m_radius = 0;
+    qreal m_opacity = 0.0;
+    qreal m_targetOpacity = 0.0;
+    bool m_hovered = false;
+    bool m_dragging = false;
+    QVariantAnimation m_fadeAnim;
+    QTimer m_holdTimer;
+};
 
 class MarkdownView : public QTextBrowser {
     Q_OBJECT
@@ -34,6 +72,7 @@ public:
     int sideMarginForWidth(int totalWidth) const;
     int currentScrollY() const;
     void setScrollY(int y);
+    qreal scrollBarOpacity() const;
 
     void scrollLines(int lines);
     void scrollPages(int pages);
@@ -99,6 +138,8 @@ private:
     int m_currentMatch = -1;
 
     QVariantAnimation m_scrollAnim;
+    FadingScrollBar *m_scrollBar = nullptr;
+    bool m_suppressScrollReveal = false;
 
     QPushButton *m_copyButton = nullptr;
     QTimer m_copyResetTimer;

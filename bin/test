@@ -10,7 +10,7 @@ if [ "${1:-}" = "--asan" ]; then
         "QMAKE_CXXFLAGS+=-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
         "QMAKE_LFLAGS+=-fsanitize=address,undefined"
     make -j"$(nproc)"
-    QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME= QT_FORCE_STDERR_LOGGING=1 ASAN_OPTIONS=detect_leaks=1 ./omaread_tests
+    QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME= QT_IM_MODULE=none QT_FORCE_STDERR_LOGGING=1 ASAN_OPTIONS=detect_leaks=1 ./omaread_tests
 else
     mkdir -p "$ROOT/build/tests"
     cd "$ROOT/build/tests"
