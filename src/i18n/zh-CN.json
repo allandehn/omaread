@@ -1,7 +1,7 @@
 {
-  "%1 — Open file": "%1 — 打开文件",
+  "%1  Open file": "%1  打开文件",
   "Drop a Markdown file (%1) here": "将 Markdown 文件（%1）拖放到此处",
-  "%1 — Paste path or Markdown from clipboard": "%1 — 从剪贴板粘贴路径或 Markdown",
+  "%1  Paste path or Markdown from clipboard": "%1  从剪贴板粘贴路径或 Markdown",
   "Run %1 from the command line to see more options": "在命令行运行 %1 以查看更多选项",
   "Find in document…": "在文档中查找…",
   "No matches": "无匹配项",

@@ -107,6 +107,8 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
         layoutOverlays();
     });
     connect(m_emptyState, &EmptyStateWidget::helpRequested, this, &MainWindow::toggleShortcuts);
+    connect(m_emptyState, &EmptyStateWidget::openFileRequested, this, &MainWindow::openFilePicker);
+    connect(m_emptyState, &EmptyStateWidget::pasteClipboardRequested, this, &MainWindow::openFromClipboard);
     connect(m_view, &MarkdownView::navigateBackRequested, this, [this] {
         m_doc.goBack(m_view->currentScrollY());
     });

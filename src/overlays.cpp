@@ -1,6 +1,7 @@
 #include "overlays.h"
 
 #include "markdown.h"
+#include "usage.h"
 
 #include <QEvent>
 #include <QGridLayout>
@@ -493,27 +494,41 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
     stackLayout->setContentsMargins(0, 0, 0, 0);
     stackLayout->setSpacing(12);
 
-    auto makeOptionCard = [this, stackLayout](QLabel *&rowOut) {
-        auto *card = new QFrame(m_stackContainer);
-        card->setObjectName(QStringLiteral("EmptyOptionCard"));
-        auto *cardLayout = new QHBoxLayout(card);
+    auto makeOptionCard = [this, stackLayout](const QString &objectName, bool clickable,
+                                              bool interactive, QFrame *&cardOut, QLabel *&rowOut) {
+        cardOut = new QFrame(m_stackContainer);
+        cardOut->setObjectName(objectName);
+        if (clickable)
+            cardOut->setCursor(Qt::PointingHandCursor);
+        if (interactive)
+            cardOut->installEventFilter(this);
+
+        auto *cardLayout = new QHBoxLayout(cardOut);
         cardLayout->setContentsMargins(18, 12, 18, 12);
 
-        rowOut = new QLabel(card);
+        rowOut = new QLabel(cardOut);
         rowOut->setTextFormat(Qt::RichText);
-        rowOut->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        rowOut->setAlignment(Qt::AlignCenter);
         rowOut->setWordWrap(true);
+        rowOut->setAttribute(Qt::WA_TransparentForMouseEvents, true);
         cardLayout->addWidget(rowOut);
 
-        m_optionCards.append(card);
-        stackLayout->addWidget(card);
+        stackLayout->addWidget(cardOut);
     };
 
-    makeOptionCard(m_openRow);
-    makeOptionCard(m_dropRow);
-    makeOptionCard(m_pasteRow);
-    makeOptionCard(m_cliRow);
+    makeOptionCard(QStringLiteral("EmptyActionCard"), true, true, m_openCard, m_openRow);
+    makeOptionCard(QStringLiteral("EmptyOptionCard"), false, false, m_dropCard, m_dropRow);
+    makeOptionCard(QStringLiteral("EmptyActionCard"), true, true, m_pasteCard, m_pasteRow);
+    makeOptionCard(QStringLiteral("EmptyCliCard"), false, true, m_cliCard, m_cliRow);
     outerLayout->addWidget(m_stackContainer);
+
+    m_cliHelpPopup = new QLabel(this);
+    m_cliHelpPopup->setObjectName(QStringLiteral("CliHelpPopup"));
+    m_cliHelpPopup->setTextFormat(Qt::PlainText);
+    m_cliHelpPopup->setContentsMargins(16, 12, 16, 12);
+    m_cliHelpPopup->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_cliHelpPopup->setText(QString::fromUtf8(omareadUsageText()).trimmed());
+    m_cliHelpPopup->hide();
 
     m_helpButton = new QPushButton(this);
     m_helpButton->setObjectName(QStringLiteral("EmptyHelpButton"));
@@ -532,7 +547,8 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
 void EmptyStateWidget::refreshContent()
 {
     const QString sansFamily = MarkdownRenderer::resolvedSansFontFamily();
-    QString monoHtmlFamily = MarkdownRenderer::resolvedMonoFontFamily();
+    const QString monoFamily = MarkdownRenderer::resolvedMonoFontFamily();
+    QString monoHtmlFamily = monoFamily;
     monoHtmlFamily.remove(QLatin1Char('\'')).remove(QLatin1Char('"'));
 
     auto keySpan = [&](const QString &text) {
@@ -553,24 +569,29 @@ void EmptyStateWidget::refreshContent()
                  text.toHtmlEscaped());
     };
 
-    m_openRow->setText(tr("%1 — Open file").arg(keySpan(QStringLiteral("Ctrl + O"))));
+    m_openRow->setText(tr("%1  Open file").arg(keySpan(QStringLiteral("Ctrl + O"))));
     m_dropRow->setText(tr("Drop a Markdown file (%1) here").arg(codeSpan(QStringLiteral(".md"))));
     m_pasteRow->setText(
-        tr("%1 — Paste path or Markdown from clipboard")
+        tr("%1  Paste path or Markdown from clipboard")
             .arg(keySpan(QStringLiteral("Super + V")) + QStringLiteral(" / ")
                  + keySpan(QStringLiteral("Ctrl + V"))));
     m_cliRow->setText(
         tr("Run %1 from the command line to see more options").arg(codeSpan(QStringLiteral("omaread --help"))));
 
+    QFont rowFont(sansFamily);
+    rowFont.setPointSizeF(11.0);
     const QString rowStyle =
-        QStringLiteral("color: %1; font-family: '%2'; font-size: 14.5px;")
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 15px;")
             .arg(m_palette.foreground.name(), qssFontFamily(sansFamily));
-    m_openRow->setStyleSheet(rowStyle);
-    m_dropRow->setStyleSheet(rowStyle);
-    m_pasteRow->setStyleSheet(rowStyle);
-    m_cliRow->setStyleSheet(
-        QStringLiteral("color: %1; font-family: '%2'; font-size: 13.5px;")
-            .arg(m_palette.darkForeground.name(), qssFontFamily(sansFamily)));
+
+    for (QLabel *row : {m_openRow, m_dropRow, m_pasteRow, m_cliRow}) {
+        row->setFont(rowFont);
+        row->setStyleSheet(rowStyle);
+    }
+
+    QFont cliFont(monoFamily);
+    cliFont.setPointSizeF(9.5);
+    m_cliHelpPopup->setFont(cliFont);
 }
 
 void EmptyStateWidget::retranslate()
@@ -586,6 +607,45 @@ void EmptyStateWidget::resizeEvent(QResizeEvent *event)
     QWidget::resizeEvent(event);
     updateStackWidth();
     positionHelpButton();
+    if (m_cliHelpPopup && m_cliHelpPopup->isVisible())
+        positionCliHelpPopup();
+}
+
+void EmptyStateWidget::hideEvent(QHideEvent *event)
+{
+    if (m_cliHelpPopup)
+        m_cliHelpPopup->hide();
+    QWidget::hideEvent(event);
+}
+
+bool EmptyStateWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_openCard || watched == m_pasteCard) {
+        auto *card = static_cast<QFrame *>(watched);
+        if (event->type() == QEvent::MouseButtonPress) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton)
+                return true;
+        } else if (event->type() == QEvent::MouseButtonRelease) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton && card->rect().contains(me->position().toPoint())) {
+                if (watched == m_openCard)
+                    emit openFileRequested();
+                else
+                    emit pasteClipboardRequested();
+                return true;
+            }
+        }
+    } else if (watched == m_cliCard) {
+        if (event->type() == QEvent::Enter) {
+            positionCliHelpPopup();
+            m_cliHelpPopup->show();
+            m_cliHelpPopup->raise();
+        } else if (event->type() == QEvent::Leave) {
+            m_cliHelpPopup->hide();
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void EmptyStateWidget::updateStackWidth()
@@ -604,27 +664,73 @@ void EmptyStateWidget::positionHelpButton()
     m_helpButton->raise();
 }
 
+void EmptyStateWidget::positionCliHelpPopup()
+{
+    if (!m_cliHelpPopup || !m_cliCard)
+        return;
+    m_cliHelpPopup->adjustSize();
+    const int pw = m_cliHelpPopup->width();
+    const int ph = m_cliHelpPopup->height();
+    const QPoint cardTopLeft = m_cliCard->mapTo(this, QPoint(0, 0));
+
+    int x = (width() - pw) / 2;
+    int y = cardTopLeft.y() - ph - 10;
+    if (y < 16)
+        y = cardTopLeft.y() + m_cliCard->height() + 10;
+
+    x = std::clamp(x, 16, std::max(16, width() - pw - 16));
+    y = std::clamp(y, 16, std::max(16, height() - ph - 16));
+    m_cliHelpPopup->move(x, y);
+}
+
 void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
 {
     m_palette = palette;
     m_radius = radius;
     const int cardRadius = std::min(6, m_radius);
     const int btnRadius = std::min(6, std::max(3, m_radius));
+    const QColor actionHover = Theme::blend(m_palette.background, m_palette.accent,
+                                            m_palette.isDark ? 0.14 : 0.10);
+    const QColor cliHover = Theme::blend(m_palette.blockquoteBackground, m_palette.foreground, 0.05);
 
     m_stackContainer->setStyleSheet(
         QStringLiteral(
-            "#EmptyOptionCard {"
+            "#EmptyOptionCard, #EmptyActionCard, #EmptyCliCard {"
             "  background-color: %1;"
             "  border: none;"
             "  border-left: 3px solid %2;"
             "  border-top-right-radius: %3px;"
             "  border-bottom-right-radius: %3px;"
+            "}"
+            "#EmptyActionCard:hover {"
+            "  background-color: %4;"
+            "}"
+            "#EmptyCliCard:hover {"
+            "  background-color: %5;"
             "}")
             .arg(m_palette.blockquoteBackground.name(QColor::HexArgb),
                  m_palette.accent.name(),
-                 QString::number(cardRadius)));
+                 QString::number(cardRadius),
+                 actionHover.name(QColor::HexArgb),
+                 cliHover.name(QColor::HexArgb)));
 
     refreshContent();
+
+    m_cliHelpPopup->setStyleSheet(
+        QStringLiteral(
+            "#CliHelpPopup {"
+            "  background-color: %1;"
+            "  color: %2;"
+            "  border: 1px solid %3;"
+            "  border-radius: %4px;"
+            "  font-family: '%5';"
+            "  font-size: 12px;"
+            "}")
+            .arg(m_palette.overlayBackground.name(QColor::HexArgb),
+                 m_palette.foreground.name(),
+                 m_palette.overlayBorder.name(),
+                 QString::number(cardRadius),
+                 qssFontFamily(MarkdownRenderer::resolvedMonoFontFamily())));
 
     m_helpButton->setIcon(renderHelpSvgIcon(m_palette.darkForeground));
     m_helpButton->setStyleSheet(

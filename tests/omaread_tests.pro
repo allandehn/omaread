@@ -20,7 +20,8 @@ HEADERS += \
     ../src/overlays.h \
     ../src/portalfilepicker.h \
     ../src/theme.h \
-    ../src/translator.h
+    ../src/translator.h \
+    ../src/usage.h
 
 SOURCES += \
     omaread_tests.cpp \

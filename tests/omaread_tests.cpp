@@ -131,7 +131,7 @@ private slots:
             QVERIFY(writeFileBytes(langFile, code.toUtf8() + "\n"));
             QTRY_COMPARE(translator.language(), code);
             QVERIFY(!translator.translate("Main", "Keyboard Shortcuts").isEmpty());
-            QVERIFY(!translator.translate("Main", "%1 — Open file").isEmpty());
+            QVERIFY(!translator.translate("Main", "%1  Open file").isEmpty());
             QVERIFY(!translator.translate("Main", "Drop a Markdown file (%1) here").isEmpty());
         }
     }
@@ -441,7 +441,39 @@ private slots:
         win.handleEscape();
         QCOMPARE(win.shortcutsOverlay()->isVisible(), false);
 
-        win.openFilePicker();
+        // Start-screen rows share uniform font and skip dashes.
+        const auto rows = win.emptyState()->rowLabels();
+        QCOMPARE(rows.size(), 4);
+        for (QLabel *row : rows) {
+            QCOMPARE(row->font().family(), rows.first()->font().family());
+            QCOMPARE(row->font().pointSizeF(), rows.first()->font().pointSizeF());
+            QVERIFY(!row->text().contains(QChar(0x2014)));
+        }
+
+        // Hovering CLI card reveals actual --help usage popup; Leave hides it.
+        QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), false);
+        QEnterEvent cliEnter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
+        QApplication::sendEvent(win.emptyState()->cliCard(), &cliEnter);
+        QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), true);
+        QVERIFY(win.emptyState()->cliHelpPopup()->text().contains(QStringLiteral("Usage: omaread")));
+        QEvent cliLeave(QEvent::Leave);
+        QApplication::sendEvent(win.emptyState()->cliCard(), &cliLeave);
+        QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), false);
+
+        // Clicking the paste blockquote card loads Markdown from clipboard.
+        {
+            FakeFilePicker emptyPicker(QString{});
+            MainWindow pasteWin(theme, translator, &emptyPicker);
+            pasteWin.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&pasteWin));
+            QApplication::clipboard()->setText(QStringLiteral("# Pasted From Card"));
+            QTest::mouseClick(pasteWin.emptyState()->pasteCard(), Qt::LeftButton);
+            QCOMPARE(pasteWin.documentController().displayTitle(), QStringLiteral("Clipboard"));
+            QCOMPARE(pasteWin.emptyState()->isVisible(), false);
+        }
+
+        // Clicking the open blockquote card launches the file picker.
+        QTest::mouseClick(win.emptyState()->openCard(), Qt::LeftButton);
         QCOMPARE(picker.openCalls, 1);
         QCOMPARE(win.emptyState()->isVisible(), false);
         QCOMPARE(win.view()->isVisible(), true);

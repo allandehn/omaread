@@ -112,24 +112,38 @@ public:
     void applyTheme(const ThemePalette &palette, int radius = 0);
     void retranslate();
     QPushButton *helpButton() const { return m_helpButton; }
+    QFrame *openCard() const { return m_openCard; }
+    QFrame *pasteCard() const { return m_pasteCard; }
+    QFrame *cliCard() const { return m_cliCard; }
+    QLabel *cliHelpPopup() const { return m_cliHelpPopup; }
+    QVector<QLabel *> rowLabels() const { return {m_openRow, m_dropRow, m_pasteRow, m_cliRow}; }
 
 signals:
     void helpRequested();
+    void openFileRequested();
+    void pasteClipboardRequested();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
     void positionHelpButton();
+    void positionCliHelpPopup();
     void updateStackWidth();
     void refreshContent();
 
     QWidget *m_stackContainer = nullptr;
-    QVector<QFrame *> m_optionCards;
+    QFrame *m_openCard = nullptr;
+    QFrame *m_dropCard = nullptr;
+    QFrame *m_pasteCard = nullptr;
+    QFrame *m_cliCard = nullptr;
     QLabel *m_openRow = nullptr;
     QLabel *m_dropRow = nullptr;
     QLabel *m_pasteRow = nullptr;
     QLabel *m_cliRow = nullptr;
+    QLabel *m_cliHelpPopup = nullptr;
     QPushButton *m_helpButton = nullptr;
     ThemePalette m_palette;
     int m_radius = 0;
