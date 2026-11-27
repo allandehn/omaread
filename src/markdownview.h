@@ -52,6 +52,10 @@ class MarkdownView : public QTextBrowser {
 
 public:
     static constexpr int kBaseColumnWidth = 760;
+    static constexpr int kTooltipDelayMs = 400;
+    static constexpr int kTooltipWarmMs = 400;
+    static constexpr int kTooltipFadeInMs = 130;
+    static constexpr int kTooltipFadeOutMs = 110;
 
     explicit MarkdownView(QWidget *parent = nullptr);
     ~MarkdownView() override;
@@ -77,6 +81,7 @@ public:
     bool isShiftHeld() const { return m_shiftHeld; }
     QRect copyButtonViewportRect(int codeBlockIndex) const;
     QString activeCopyHoverText() const;
+    qreal copyHoverOpacity() const { return m_copyTipOpacity; }
 
     void scrollLines(int lines);
     void scrollPages(int pages);
@@ -127,6 +132,9 @@ private:
     QRectF copyButtonDocRect(const QRectF &frameRect) const;
     int copyButtonIndexAt(const QPoint &viewportPos) const;
     void setShiftHeld(bool held);
+    void updateCopyHoverState(int nextHover);
+    void startCopyTipFade(qreal targetOpacity);
+    void resetCopyTooltipImmediately();
     void triggerCopyForFrame(int frameIndex, bool rawMarkdown);
     void handleAnchorClick(const QUrl &url);
     QMouseEvent remapMarginMouseEvent(const QMouseEvent *event) const;
@@ -153,7 +161,13 @@ private:
     bool m_suppressScrollReveal = false;
 
     QTimer m_copyResetTimer;
+    QTimer m_copyTipDelayTimer;
+    QTimer m_copyTipWarmTimer;
+    QVariantAnimation m_copyTipFadeAnim;
+    qreal m_copyTipOpacity = 0.0;
+    qreal m_copyTipTargetOpacity = 0.0;
     int m_hoveredCopyFrame = -1;
+    int m_copyTipFrame = -1;
     int m_copiedCodeFrame = -1;
     bool m_shiftHeld = false;
     bool m_pressedCopyButton = false;

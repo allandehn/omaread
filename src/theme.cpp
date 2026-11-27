@@ -67,6 +67,10 @@ void finalizeDerivedColors(ThemePalette &p)
         p.searchMatchBackground = Theme::blend(p.background, p.yellow, 0.40);
     }
     p.overlayBackground.setAlpha(242);
+    p.tooltipBackground = p.background;
+    p.tooltipBackground.setAlphaF(0.97);
+    p.tooltipForeground = p.foreground;
+    p.tooltipBorder = p.overlayBorder;
 }
 
 } // namespace
@@ -86,6 +90,9 @@ bool ThemePalette::operator==(const ThemePalette &other) const
         && accentForeground == other.accentForeground
         && selection == other.selection
         && muted == other.muted
+        && tooltipBackground == other.tooltipBackground
+        && tooltipForeground == other.tooltipForeground
+        && tooltipBorder == other.tooltipBorder
         && red == other.red
         && yellow == other.yellow
         && orange == other.orange
@@ -278,6 +285,78 @@ QString Theme::readAccent(const QString &path)
     return parseColorsToml(path).accent.name();
 }
 
+void Theme::applyShellTomlTooltip(const QString &shellTomlPath, ThemePalette &palette)
+{
+    QFile file(shellTomlPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+
+    QString section;
+    QHash<QString, QString> kv;
+    while (!file.atEnd()) {
+        const QString rawLine = QString::fromUtf8(file.readLine());
+        QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+            section = line.mid(1, line.size() - 2).trimmed().toLower();
+            continue;
+        }
+        if (section != QLatin1String("tooltip"))
+            continue;
+
+        const int eq = line.indexOf(QLatin1Char('='));
+        if (eq <= 0)
+            continue;
+        const QString key = line.left(eq).trimmed().toLower();
+        QString val = line.mid(eq + 1).trimmed();
+        if (val.size() >= 2
+            && ((val.front() == QLatin1Char('"') && val.back() == QLatin1Char('"'))
+                || (val.front() == QLatin1Char('\'') && val.back() == QLatin1Char('\'')))) {
+            val = val.mid(1, val.size() - 2).trimmed();
+        } else {
+            const int hashComment = val.indexOf(QLatin1Char('#'));
+            if (hashComment > 0)
+                val = val.left(hashComment).trimmed();
+        }
+        kv.insert(key, val);
+    }
+
+    if (kv.contains(QStringLiteral("background"))) {
+        const QColor c(kv.value(QStringLiteral("background")));
+        if (c.isValid()) {
+            const qreal prevAlpha = palette.tooltipBackground.alphaF();
+            palette.tooltipBackground = c;
+            palette.tooltipBackground.setAlphaF(prevAlpha);
+        }
+    }
+    if (kv.contains(QStringLiteral("background-alpha"))) {
+        bool ok = false;
+        const double alpha = kv.value(QStringLiteral("background-alpha")).toDouble(&ok);
+        if (ok)
+            palette.tooltipBackground.setAlphaF(std::clamp(alpha, 0.0, 1.0));
+    }
+    if (kv.contains(QStringLiteral("text"))) {
+        const QColor c(kv.value(QStringLiteral("text")));
+        if (c.isValid())
+            palette.tooltipForeground = c;
+    }
+    if (kv.contains(QStringLiteral("border"))) {
+        const QString rawBorder = kv.value(QStringLiteral("border"));
+        const QColor c(rawBorder);
+        if (c.isValid())
+            palette.tooltipBorder = c;
+        else if (rawBorder.startsWith(QLatin1String("hyprland."), Qt::CaseInsensitive))
+            palette.tooltipBorder = blend(palette.overlayBorder, palette.accent, 0.55);
+    }
+    if (kv.contains(QStringLiteral("border-alpha"))) {
+        bool ok = false;
+        const double alpha = kv.value(QStringLiteral("border-alpha")).toDouble(&ok);
+        if (ok)
+            palette.tooltipBorder.setAlphaF(std::clamp(alpha, 0.0, 1.0));
+    }
+}
+
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     : QObject(parent),
       m_directory(directory.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/state/omarchy/current") : directory),
@@ -351,14 +430,16 @@ void Theme::reload()
                            QFileInfo(ancestor).absolutePath(),
                            m_directory,
                            m_directory + QStringLiteral("/theme"),
-                           m_directory + QStringLiteral("/theme/colors.toml")};
+                           m_directory + QStringLiteral("/theme/colors.toml"),
+                           m_directory + QStringLiteral("/theme/shell.toml")};
     candidates.removeDuplicates();
     for (const auto &path : candidates) {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
     }
 
-    const ThemePalette next = parseColorsToml(m_directory + QStringLiteral("/theme/colors.toml"));
+    ThemePalette next = parseColorsToml(m_directory + QStringLiteral("/theme/colors.toml"));
+    applyShellTomlTooltip(m_directory + QStringLiteral("/theme/shell.toml"), next);
     const QString fgName = contrastingName(next.accent);
     if (next != m_palette || fgName != m_accentForegroundName) {
         m_palette = next;

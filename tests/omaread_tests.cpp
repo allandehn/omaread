@@ -73,6 +73,7 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("theme")));
         const QString colorsPath = dir.path() + QStringLiteral("/theme/colors.toml");
+        const QString shellPath = dir.path() + QStringLiteral("/theme/shell.toml");
 
         QVERIFY(writeFileBytes(colorsPath,
             "mode = \"dark\"\n"
@@ -80,11 +81,22 @@ private slots:
             "background = \"#1a1b26\"\n"
             "foreground = \"#a9b1d6\"\n"
             "magenta = \"#ad8ee6\"\n"));
+        QVERIFY(writeFileBytes(shellPath,
+            "[tooltip]\n"
+            "background = \"#193e58\"\n"
+            "background-alpha = 0.95\n"
+            "text = \"#eee2cc\"\n"
+            "border = \"#6ba7d8\"\n"
+            "border-alpha = 1.0\n"));
 
         Theme theme(dir.path());
         QCOMPARE(theme.isDark(), true);
         QCOMPARE(theme.palette().accent, QColor(QStringLiteral("#7aa2f7")));
         QCOMPARE(theme.palette().magenta, QColor(QStringLiteral("#ad8ee6")));
+        QCOMPARE(theme.palette().tooltipForeground, QColor(QStringLiteral("#eee2cc")));
+        QCOMPARE(theme.palette().tooltipBorder, QColor(QStringLiteral("#6ba7d8")));
+        QCOMPARE(theme.palette().tooltipBackground.rgb(), QColor(QStringLiteral("#193e58")).rgb());
+        QVERIFY(qAbs(theme.palette().tooltipBackground.alphaF() - 0.95) < 0.02);
 
         // Atomic write-and-rename simulating an Omarchy theme switch to light mode.
         const QString tmpPath = dir.path() + QStringLiteral("/theme/colors.toml.tmp");
@@ -467,15 +479,25 @@ private slots:
         QVERIFY(rows.last()->text().contains(QStringLiteral("omaread --help")));
         QVERIFY(!rows.last()->text().contains(QStringLiteral("Run")));
 
-        // Hovering CLI card reveals actual --help usage popup; Leave hides it.
-        QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), false);
+        // Hovering CLI card waits 400ms then fades in actual --help usage popup; Leave fades out.
+        QCOMPARE(win.emptyState()->cliHelpPopup()->opacity(), 0.0);
         QEnterEvent cliEnter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
         QApplication::sendEvent(win.emptyState()->cliCard(), &cliEnter);
-        QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), true);
+        QCOMPARE(win.emptyState()->cliHelpPopup()->opacity(), 0.0);
+        QTRY_VERIFY_WITH_TIMEOUT(win.emptyState()->cliHelpPopup()->opacity() > 0.9, 900);
         QVERIFY(win.emptyState()->cliHelpPopup()->text().contains(QStringLiteral("Usage: omaread")));
         QEvent cliLeave(QEvent::Leave);
         QApplication::sendEvent(win.emptyState()->cliCard(), &cliLeave);
-        QCOMPARE(win.emptyState()->cliHelpPopup()->isVisible(), false);
+        QTRY_VERIFY_WITH_TIMEOUT(win.emptyState()->cliHelpPopup()->opacity() <= 0.01, 500);
+
+        // Hovering start-screen help icon uses the same Omarchy tooltip.
+        QEnterEvent helpEnter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
+        QApplication::sendEvent(win.emptyState()->helpButton(), &helpEnter);
+        QTRY_VERIFY_WITH_TIMEOUT(win.emptyState()->tooltip()->opacity() > 0.9, 700);
+        QCOMPARE(win.emptyState()->tooltip()->text(), QStringLiteral("Keyboard Shortcuts (?)"));
+        QEvent helpLeave(QEvent::Leave);
+        QApplication::sendEvent(win.emptyState()->helpButton(), &helpLeave);
+        win.emptyState()->tooltip()->hideImmediately();
 
         // Clicking the paste blockquote card loads Markdown from clipboard.
         {
@@ -694,10 +716,13 @@ private slots:
         QVERIFY(copyRect.isValid());
         const QPoint clickPos = copyRect.center();
 
-        // Hovering the copy icon shows "Copy text", flipping to "Copy raw Markdown" while Shift is held.
+        // Hovering the copy icon waits ~400ms then fades in "Copy text", flipping immediately
+        // to "Copy raw Markdown" while Shift is held.
         QMouseEvent hoverMove(QEvent::MouseMove, QPointF(clickPos), view->viewport()->mapToGlobal(QPointF(clickPos)),
                               Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(view->viewport(), &hoverMove);
+        QCOMPARE(view->copyHoverOpacity(), 0.0);
+        QTRY_VERIFY_WITH_TIMEOUT(view->copyHoverOpacity() > 0.9, 900);
         QCOMPARE(view->activeCopyHoverText(), QStringLiteral("Copy text"));
 
         QTest::keyPress(view, Qt::Key_Shift);

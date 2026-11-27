@@ -51,6 +51,9 @@ struct ThemePalette {
     QColor border;
     QColor overlayBackground;
     QColor overlayBorder;
+    QColor tooltipBackground;
+    QColor tooltipForeground;
+    QColor tooltipBorder;
     QColor highlightBackground;
     QColor searchMatchBackground;
 
@@ -73,6 +76,7 @@ public:
     int radius() const { return m_radius; }
 
     static ThemePalette parseColorsToml(const QString &path);
+    static void applyShellTomlTooltip(const QString &shellTomlPath, ThemePalette &palette);
     static ThemePalette defaultPalette();
     static QString readAccent(const QString &path);
     static double relativeLuminance(const QColor &color);

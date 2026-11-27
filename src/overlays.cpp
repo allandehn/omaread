@@ -522,13 +522,7 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
     makeOptionCard(QStringLiteral("EmptyCliCard"), false, true, m_cliCard, m_cliRow);
     outerLayout->addWidget(m_stackContainer);
 
-    m_cliHelpPopup = new QLabel(this);
-    m_cliHelpPopup->setObjectName(QStringLiteral("CliHelpPopup"));
-    m_cliHelpPopup->setTextFormat(Qt::PlainText);
-    m_cliHelpPopup->setContentsMargins(16, 12, 16, 12);
-    m_cliHelpPopup->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    m_cliHelpPopup->setText(QString::fromUtf8(omareadUsageText()).trimmed());
-    m_cliHelpPopup->hide();
+    m_tooltip = new ThemedTooltip(this);
 
     m_helpButton = new QPushButton(this);
     m_helpButton->setObjectName(QStringLiteral("EmptyHelpButton"));
@@ -536,12 +530,197 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
     m_helpButton->setIconSize(QSize(20, 20));
     m_helpButton->setCursor(Qt::PointingHandCursor);
     m_helpButton->setFocusPolicy(Qt::NoFocus);
-    connect(m_helpButton, &QPushButton::clicked, this, &EmptyStateWidget::helpRequested);
+    m_helpButton->installEventFilter(this);
+    connect(m_helpButton, &QPushButton::clicked, this, [this] {
+        m_tooltip->hideImmediately();
+        emit helpRequested();
+    });
 
     retranslate();
     applyTheme(m_palette, 0);
     updateStackWidth();
     positionHelpButton();
+}
+
+ThemedTooltip::ThemedTooltip(QWidget *parent)
+    : QWidget(parent),
+      m_palette(Theme::defaultPalette())
+{
+    setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    setAutoFillBackground(false);
+
+    m_delayTimer.setSingleShot(true);
+    m_delayTimer.setInterval(kDelayMs);
+    connect(&m_delayTimer, &QTimer::timeout, this, &ThemedTooltip::startFadeIn);
+
+    m_warmTimer.setSingleShot(true);
+    m_warmTimer.setInterval(kWarmMs);
+
+    connect(&m_fadeAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_opacity = v.toReal();
+        update();
+    });
+    connect(&m_fadeAnim, &QVariantAnimation::finished, this, [this] {
+        if (m_targetOpacity <= 0.0 && m_opacity <= 0.005)
+            hide();
+    });
+
+    hide();
+}
+
+void ThemedTooltip::applyTheme(const ThemePalette &palette, int radius)
+{
+    m_palette = palette;
+    m_radius = radius;
+    if (isVisible()) {
+        updatePositionAndSize();
+        update();
+    }
+}
+
+QFont ThemedTooltip::resolvedFont() const
+{
+    QFont f(m_monospace ? MarkdownRenderer::resolvedMonoFontFamily()
+                        : MarkdownRenderer::resolvedSansFontFamily());
+    f.setPointSizeF(9.5);
+    if (!m_monospace)
+        f.setWeight(QFont::Medium);
+    return f;
+}
+
+void ThemedTooltip::updatePositionAndSize()
+{
+    if (!parentWidget() || m_text.isEmpty())
+        return;
+
+    const QFont f = resolvedFont();
+    const QFontMetrics fm(f);
+    const QRect bounds = fm.boundingRect(QRect(0, 0, 2000, 2000), Qt::AlignLeft | Qt::TextExpandTabs, m_text);
+    const int pw = bounds.width() + 24;
+    const int ph = bounds.height() + 16;
+    resize(pw, ph);
+
+    const int parentW = parentWidget()->width();
+    const int parentH = parentWidget()->height();
+    int x = m_rightAlign
+                ? (m_anchorRect.right() + 1 - pw)
+                : (m_anchorRect.center().x() - pw / 2);
+    int y = m_preferAbove
+                ? (m_anchorRect.top() - ph - 8)
+                : (m_anchorRect.bottom() + 1 + 8);
+    if (m_preferAbove && y < 16)
+        y = m_anchorRect.bottom() + 1 + 8;
+    else if (!m_preferAbove && y + ph > parentH - 16)
+        y = m_anchorRect.top() - ph - 8;
+
+    x = std::clamp(x, 16, std::max(16, parentW - pw - 16));
+    y = std::clamp(y, 16, std::max(16, parentH - ph - 16));
+    move(x, y);
+}
+
+void ThemedTooltip::scheduleShow(const QString &text, const QRect &anchorRect, bool preferAbove,
+                                 bool rightAlign, bool monospace)
+{
+    m_text = text;
+    m_anchorRect = anchorRect;
+    m_preferAbove = preferAbove;
+    m_rightAlign = rightAlign;
+    m_monospace = monospace;
+    if (m_text.isEmpty()) {
+        hideAnimated();
+        return;
+    }
+
+    updatePositionAndSize();
+    if (m_opacity > 0.01 || m_warmTimer.isActive()) {
+        m_delayTimer.stop();
+        startFadeIn();
+    } else {
+        m_delayTimer.start(kDelayMs);
+    }
+}
+
+void ThemedTooltip::startFadeIn()
+{
+    if (m_text.isEmpty())
+        return;
+    m_warmTimer.stop();
+    updatePositionAndSize();
+    show();
+    raise();
+    if (m_opacity >= 0.999)
+        return;
+    if (m_fadeAnim.state() == QAbstractAnimation::Running && m_targetOpacity >= 1.0)
+        return;
+
+    m_targetOpacity = 1.0;
+    m_fadeAnim.stop();
+    m_fadeAnim.setEasingCurve(QEasingCurve::OutCubic);
+    m_fadeAnim.setDuration(std::max(25, static_cast<int>(std::lround(kFadeInMs * (1.0 - m_opacity)))));
+    m_fadeAnim.setStartValue(m_opacity);
+    m_fadeAnim.setEndValue(1.0);
+    m_fadeAnim.start();
+}
+
+void ThemedTooltip::hideAnimated()
+{
+    m_delayTimer.stop();
+    if (m_opacity <= 0.005) {
+        hide();
+        return;
+    }
+    m_warmTimer.start(kWarmMs);
+    if (m_fadeAnim.state() == QAbstractAnimation::Running && m_targetOpacity <= 0.0)
+        return;
+
+    m_targetOpacity = 0.0;
+    m_fadeAnim.stop();
+    m_fadeAnim.setEasingCurve(QEasingCurve::InOutCubic);
+    m_fadeAnim.setDuration(std::max(25, static_cast<int>(std::lround(kFadeOutMs * m_opacity))));
+    m_fadeAnim.setStartValue(m_opacity);
+    m_fadeAnim.setEndValue(0.0);
+    m_fadeAnim.start();
+}
+
+void ThemedTooltip::hideImmediately()
+{
+    m_delayTimer.stop();
+    m_warmTimer.stop();
+    m_fadeAnim.stop();
+    m_targetOpacity = 0.0;
+    m_opacity = 0.0;
+    hide();
+}
+
+void ThemedTooltip::paintEvent(QPaintEvent *)
+{
+    if (m_opacity <= 0.005 || m_text.isEmpty())
+        return;
+
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const qreal alpha = std::clamp(m_opacity, 0.0, 1.0);
+    QColor bg = m_palette.tooltipBackground;
+    QColor border = m_palette.tooltipBorder;
+    QColor fg = m_palette.tooltipForeground;
+    bg.setAlphaF(bg.alphaF() * alpha);
+    border.setAlphaF(border.alphaF() * alpha);
+    fg.setAlphaF(fg.alphaF() * alpha);
+
+    const int r = std::min(6, m_radius);
+    const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    p.setBrush(bg);
+    p.setPen(QPen(border, 1.0));
+    if (r > 0)
+        p.drawRoundedRect(box, r, r);
+    else
+        p.drawRect(box);
+
+    p.setFont(resolvedFont());
+    p.setPen(fg);
+    const QRect textRect = rect().adjusted(12, 8, -12, -8);
+    p.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextExpandTabs, m_text);
 }
 
 void EmptyStateWidget::refreshContent()
@@ -587,16 +766,11 @@ void EmptyStateWidget::refreshContent()
         row->setFont(rowFont);
         row->setStyleSheet(rowStyle);
     }
-
-    QFont cliFont(monoFamily);
-    cliFont.setPointSizeF(9.5);
-    m_cliHelpPopup->setFont(cliFont);
 }
 
 void EmptyStateWidget::retranslate()
 {
     refreshContent();
-    m_helpButton->setToolTip(tr("Keyboard Shortcuts") + QStringLiteral(" (?)"));
     updateStackWidth();
     positionHelpButton();
 }
@@ -606,14 +780,14 @@ void EmptyStateWidget::resizeEvent(QResizeEvent *event)
     QWidget::resizeEvent(event);
     updateStackWidth();
     positionHelpButton();
-    if (m_cliHelpPopup && m_cliHelpPopup->isVisible())
-        positionCliHelpPopup();
+    if (m_tooltip && m_tooltip->isVisible())
+        m_tooltip->hideImmediately();
 }
 
 void EmptyStateWidget::hideEvent(QHideEvent *event)
 {
-    if (m_cliHelpPopup)
-        m_cliHelpPopup->hide();
+    if (m_tooltip)
+        m_tooltip->hideImmediately();
     QWidget::hideEvent(event);
 }
 
@@ -623,8 +797,10 @@ bool EmptyStateWidget::eventFilter(QObject *watched, QEvent *event)
         auto *card = static_cast<QFrame *>(watched);
         if (event->type() == QEvent::MouseButtonPress) {
             auto *me = static_cast<QMouseEvent *>(event);
-            if (me->button() == Qt::LeftButton)
+            if (me->button() == Qt::LeftButton) {
+                m_tooltip->hideImmediately();
                 return true;
+            }
         } else if (event->type() == QEvent::MouseButtonRelease) {
             auto *me = static_cast<QMouseEvent *>(event);
             if (me->button() == Qt::LeftButton && card->rect().contains(me->position().toPoint())) {
@@ -637,11 +813,18 @@ bool EmptyStateWidget::eventFilter(QObject *watched, QEvent *event)
         }
     } else if (watched == m_cliCard) {
         if (event->type() == QEvent::Enter) {
-            positionCliHelpPopup();
-            m_cliHelpPopup->show();
-            m_cliHelpPopup->raise();
+            const QRect cardRect(m_cliCard->mapTo(this, QPoint(0, 0)), m_cliCard->size());
+            m_tooltip->scheduleShow(QString::fromUtf8(omareadUsageText()).trimmed(),
+                                    cardRect, true, false, true);
         } else if (event->type() == QEvent::Leave) {
-            m_cliHelpPopup->hide();
+            m_tooltip->hideAnimated();
+        }
+    } else if (watched == m_helpButton) {
+        if (event->type() == QEvent::Enter) {
+            m_tooltip->scheduleShow(tr("Keyboard Shortcuts") + QStringLiteral(" (?)"),
+                                    m_helpButton->geometry(), false, true, false);
+        } else if (event->type() == QEvent::Leave) {
+            m_tooltip->hideAnimated();
         }
     }
     return QWidget::eventFilter(watched, event);
@@ -663,35 +846,14 @@ void EmptyStateWidget::positionHelpButton()
     m_helpButton->raise();
 }
 
-void EmptyStateWidget::positionCliHelpPopup()
-{
-    if (!m_cliHelpPopup || !m_cliCard)
-        return;
-    m_cliHelpPopup->adjustSize();
-    const int pw = m_cliHelpPopup->width();
-    const int ph = m_cliHelpPopup->height();
-    const QPoint cardTopLeft = m_cliCard->mapTo(this, QPoint(0, 0));
-
-    int x = (width() - pw) / 2;
-    int y = cardTopLeft.y() - ph - 10;
-    if (y < 16)
-        y = cardTopLeft.y() + m_cliCard->height() + 10;
-
-    x = std::clamp(x, 16, std::max(16, width() - pw - 16));
-    y = std::clamp(y, 16, std::max(16, height() - ph - 16));
-    m_cliHelpPopup->move(x, y);
-}
-
 void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
 {
     m_palette = palette;
     m_radius = radius;
     const int cardRadius = std::min(6, m_radius);
     const int btnRadius = std::min(6, std::max(3, m_radius));
-    const QColor actionHover = Theme::blend(m_palette.background, m_palette.accent,
-                                            m_palette.isDark ? 0.14 : 0.10);
-    const QColor cardHover = Theme::blend(m_palette.blockquoteBackground, m_palette.foreground,
-                                          m_palette.isDark ? 0.09 : 0.07);
+    const QColor cardHover = Theme::blend(m_palette.background, m_palette.accent,
+                                          m_palette.isDark ? 0.14 : 0.10);
 
     m_stackContainer->setStyleSheet(
         QStringLiteral(
@@ -700,34 +862,15 @@ void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
             "  border: none;"
             "  border-radius: %2px;"
             "}"
-            "#EmptyActionCard:hover {"
+            "#EmptyOptionCard:hover, #EmptyActionCard:hover, #EmptyCliCard:hover {"
             "  background-color: %3;"
-            "}"
-            "#EmptyOptionCard:hover, #EmptyCliCard:hover {"
-            "  background-color: %4;"
             "}")
             .arg(m_palette.blockquoteBackground.name(QColor::HexArgb),
                  QString::number(cardRadius),
-                 actionHover.name(QColor::HexArgb),
                  cardHover.name(QColor::HexArgb)));
 
     refreshContent();
-
-    m_cliHelpPopup->setStyleSheet(
-        QStringLiteral(
-            "#CliHelpPopup {"
-            "  background-color: %1;"
-            "  color: %2;"
-            "  border: 1px solid %3;"
-            "  border-radius: %4px;"
-            "  font-family: '%5';"
-            "  font-size: 12px;"
-            "}")
-            .arg(m_palette.overlayBackground.name(QColor::HexArgb),
-                 m_palette.foreground.name(),
-                 m_palette.overlayBorder.name(),
-                 QString::number(cardRadius),
-                 qssFontFamily(MarkdownRenderer::resolvedMonoFontFamily())));
+    m_tooltip->applyTheme(m_palette, m_radius);
 
     m_helpButton->setIcon(renderHelpSvgIcon(m_palette.darkForeground));
     m_helpButton->setStyleSheet(

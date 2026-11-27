@@ -7,6 +7,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVector>
 
 class FindPill : public QFrame {
@@ -103,6 +104,49 @@ private:
     QTimer m_timer;
 };
 
+class ThemedTooltip : public QWidget {
+    Q_OBJECT
+
+public:
+    static constexpr int kDelayMs = 400;
+    static constexpr int kWarmMs = 400;
+    static constexpr int kFadeInMs = 130;
+    static constexpr int kFadeOutMs = 110;
+
+    explicit ThemedTooltip(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette, int radius);
+    void scheduleShow(const QString &text, const QRect &anchorRect, bool preferAbove,
+                      bool rightAlign = false, bool monospace = false);
+    void hideAnimated();
+    void hideImmediately();
+
+    qreal opacity() const { return m_opacity; }
+    QString text() const { return m_text; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    void startFadeIn();
+    void updatePositionAndSize();
+    QFont resolvedFont() const;
+
+    ThemePalette m_palette;
+    int m_radius = 0;
+    QString m_text;
+    QRect m_anchorRect;
+    bool m_preferAbove = true;
+    bool m_rightAlign = false;
+    bool m_monospace = false;
+
+    qreal m_opacity = 0.0;
+    qreal m_targetOpacity = 0.0;
+    QVariantAnimation m_fadeAnim;
+    QTimer m_delayTimer;
+    QTimer m_warmTimer;
+};
+
 class EmptyStateWidget : public QWidget {
     Q_OBJECT
 
@@ -115,7 +159,8 @@ public:
     QFrame *openCard() const { return m_openCard; }
     QFrame *pasteCard() const { return m_pasteCard; }
     QFrame *cliCard() const { return m_cliCard; }
-    QLabel *cliHelpPopup() const { return m_cliHelpPopup; }
+    ThemedTooltip *cliHelpPopup() const { return m_tooltip; }
+    ThemedTooltip *tooltip() const { return m_tooltip; }
     QVector<QLabel *> rowLabels() const { return {m_openRow, m_dropRow, m_pasteRow, m_cliRow}; }
 
 signals:
@@ -130,7 +175,6 @@ protected:
 
 private:
     void positionHelpButton();
-    void positionCliHelpPopup();
     void updateStackWidth();
     void refreshContent();
 
@@ -143,7 +187,7 @@ private:
     QLabel *m_dropRow = nullptr;
     QLabel *m_pasteRow = nullptr;
     QLabel *m_cliRow = nullptr;
-    QLabel *m_cliHelpPopup = nullptr;
+    ThemedTooltip *m_tooltip = nullptr;
     QPushButton *m_helpButton = nullptr;
     ThemePalette m_palette;
     int m_radius = 0;

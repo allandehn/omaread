@@ -249,6 +249,31 @@ MarkdownView::MarkdownView(QWidget *parent)
             viewport()->update();
     });
 
+    m_copyTipDelayTimer.setSingleShot(true);
+    m_copyTipDelayTimer.setInterval(kTooltipDelayMs);
+    connect(&m_copyTipDelayTimer, &QTimer::timeout, this, [this] {
+        if (m_hoveredCopyFrame >= 0 && m_hoveredCopyFrame != m_copiedCodeFrame) {
+            m_copyTipFrame = m_hoveredCopyFrame;
+            startCopyTipFade(1.0);
+        }
+    });
+
+    m_copyTipWarmTimer.setSingleShot(true);
+    m_copyTipWarmTimer.setInterval(kTooltipWarmMs);
+
+    connect(&m_copyTipFadeAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_copyTipOpacity = v.toReal();
+        if (viewport())
+            viewport()->update();
+    });
+    connect(&m_copyTipFadeAnim, &QVariantAnimation::finished, this, [this] {
+        if (m_copyTipTargetOpacity <= 0.0 && m_copyTipOpacity <= 0.005) {
+            m_copyTipFrame = -1;
+            if (viewport())
+                viewport()->update();
+        }
+    });
+
     if (qApp)
         qApp->installEventFilter(this);
 
@@ -345,7 +370,7 @@ void MarkdownView::setCopyHoverStrings(const QString &copyText, const QString &c
 
 QString MarkdownView::activeCopyHoverText() const
 {
-    if (m_hoveredCopyFrame < 0 || m_copiedCodeFrame == m_hoveredCopyFrame)
+    if (m_copyTipFrame < 0 || m_copyTipOpacity <= 0.01 || m_copiedCodeFrame == m_copyTipFrame)
         return {};
     return m_shiftHeld ? m_copyRawTooltip : m_copyTextTooltip;
 }
@@ -365,6 +390,7 @@ void MarkdownView::rebuildDocument(bool preserveScroll, int targetScrollY)
     m_copiedCodeFrame = -1;
     m_pressedCopyButton = false;
     m_copyResetTimer.stop();
+    resetCopyTooltipImmediately();
 
     MarkdownRenderOptions opts;
     opts.baseDirectory = m_baseDirectory;
@@ -739,6 +765,73 @@ void MarkdownView::setShiftHeld(bool held)
         viewport()->update();
 }
 
+void MarkdownView::startCopyTipFade(qreal targetOpacity)
+{
+    if (targetOpacity >= 1.0) {
+        m_copyTipWarmTimer.stop();
+        if (m_copyTipOpacity >= 0.999)
+            return;
+        if (m_copyTipFadeAnim.state() == QAbstractAnimation::Running && m_copyTipTargetOpacity >= 1.0)
+            return;
+        m_copyTipTargetOpacity = 1.0;
+        m_copyTipFadeAnim.stop();
+        m_copyTipFadeAnim.setEasingCurve(QEasingCurve::OutCubic);
+        m_copyTipFadeAnim.setDuration(
+            std::max(25, static_cast<int>(std::lround(kTooltipFadeInMs * (1.0 - m_copyTipOpacity)))));
+        m_copyTipFadeAnim.setStartValue(m_copyTipOpacity);
+        m_copyTipFadeAnim.setEndValue(1.0);
+        m_copyTipFadeAnim.start();
+    } else {
+        if (m_copyTipOpacity <= 0.005) {
+            m_copyTipOpacity = 0.0;
+            m_copyTipFrame = -1;
+            return;
+        }
+        if (m_copyTipFadeAnim.state() == QAbstractAnimation::Running && m_copyTipTargetOpacity <= 0.0)
+            return;
+        m_copyTipTargetOpacity = 0.0;
+        m_copyTipFadeAnim.stop();
+        m_copyTipFadeAnim.setEasingCurve(QEasingCurve::InOutCubic);
+        m_copyTipFadeAnim.setDuration(
+            std::max(25, static_cast<int>(std::lround(kTooltipFadeOutMs * m_copyTipOpacity))));
+        m_copyTipFadeAnim.setStartValue(m_copyTipOpacity);
+        m_copyTipFadeAnim.setEndValue(0.0);
+        m_copyTipFadeAnim.start();
+    }
+}
+
+void MarkdownView::resetCopyTooltipImmediately()
+{
+    m_copyTipDelayTimer.stop();
+    m_copyTipWarmTimer.stop();
+    m_copyTipFadeAnim.stop();
+    m_copyTipTargetOpacity = 0.0;
+    m_copyTipOpacity = 0.0;
+    m_copyTipFrame = -1;
+}
+
+void MarkdownView::updateCopyHoverState(int nextHover)
+{
+    if (nextHover >= 0 && nextHover != m_copiedCodeFrame) {
+        m_copyTipFrame = nextHover;
+        if (m_copyTipOpacity > 0.01 || m_copyTipWarmTimer.isActive()) {
+            m_copyTipDelayTimer.stop();
+            startCopyTipFade(1.0);
+        } else if (!m_copyTipDelayTimer.isActive()) {
+            m_copyTipDelayTimer.start(kTooltipDelayMs);
+        }
+    } else {
+        m_copyTipDelayTimer.stop();
+        if (m_copyTipOpacity > 0.01
+            || (m_copyTipFadeAnim.state() == QAbstractAnimation::Running && m_copyTipTargetOpacity > 0.0)) {
+            m_copyTipWarmTimer.start(kTooltipWarmMs);
+            startCopyTipFade(0.0);
+        } else {
+            m_copyTipFrame = -1;
+        }
+    }
+}
+
 void MarkdownView::triggerCopyForFrame(int frameIndex, bool rawMarkdown)
 {
     if (frameIndex < 0 || frameIndex >= m_frames.size())
@@ -750,6 +843,7 @@ void MarkdownView::triggerCopyForFrame(int frameIndex, bool rawMarkdown)
     const QString text = rawMarkdown ? df.rawMarkdown : df.rawCode;
     QApplication::clipboard()->setText(text);
     m_copiedCodeFrame = frameIndex;
+    resetCopyTooltipImmediately();
     m_copyResetTimer.start();
     if (viewport())
         viewport()->update();
@@ -840,7 +934,7 @@ void MarkdownView::paintEvent(QPaintEvent *event)
     overlay.translate(-scrollX, -scrollY);
 
     const int btnRadius = std::min(4, m_radius);
-    QRectF hoveredCopyDocRect;
+    QRectF tipAnchorDocRect;
     for (int i = 0; i < m_frames.size(); ++i) {
         const auto &df = m_frames.at(i);
         if (df.kind != DecoratedFrame::Kind::CodeBlock || !df.frame)
@@ -880,8 +974,8 @@ void MarkdownView::paintEvent(QPaintEvent *event)
         const bool isHovered = (m_hoveredCopyFrame == i);
         const QRectF btnDraw = copyRect.adjusted(0.5, 0.5, -0.5, -0.5);
 
-        if (isHovered && !isCopied)
-            hoveredCopyDocRect = copyRect;
+        if (m_copyTipFrame == i && !isCopied && m_copyTipOpacity > 0.005)
+            tipAnchorDocRect = copyRect;
 
         if (isCopied) {
             overlay.setBrush(Theme::blend(m_palette.codeBackground, m_palette.green, 0.16));
@@ -915,30 +1009,42 @@ void MarkdownView::paintEvent(QPaintEvent *event)
         }
     }
 
-    if (hoveredCopyDocRect.isValid()) {
+    if (tipAnchorDocRect.isValid() && m_copyTipOpacity > 0.005) {
         const QString tip = m_shiftHeld ? m_copyRawTooltip : m_copyTextTooltip;
         QFont tipFont(MarkdownRenderer::resolvedSansFontFamily());
-        tipFont.setPointSizeF(9.0);
+        tipFont.setPointSizeF(9.5);
         tipFont.setWeight(QFont::Medium);
         const QFontMetricsF fm(tipFont);
-        const qreal tipW = std::ceil(fm.horizontalAdvance(tip)) + 16.0;
-        const qreal tipH = 22.0;
+        const qreal tipW = std::ceil(fm.horizontalAdvance(tip)) + 20.0;
+        const qreal tipH = 24.0;
 
-        qreal tipX = hoveredCopyDocRect.right() - tipW;
+        qreal tipX = tipAnchorDocRect.right() - tipW;
         tipX = std::clamp(tipX,
                           scrollX + 6.0,
                           std::max(scrollX + 6.0, scrollX + viewport()->width() - 6.0 - tipW));
 
-        qreal tipY = hoveredCopyDocRect.top() - tipH - 6.0;
+        qreal tipY = tipAnchorDocRect.top() - tipH - 6.0;
         if (tipY < scrollY + 6.0)
-            tipY = hoveredCopyDocRect.bottom() + 6.0;
+            tipY = tipAnchorDocRect.bottom() + 6.0;
+
+        const qreal alpha = std::clamp(m_copyTipOpacity, 0.0, 1.0);
+        QColor bg = m_palette.tooltipBackground;
+        QColor border = m_shiftHeld ? m_palette.orange : m_palette.tooltipBorder;
+        QColor fg = m_shiftHeld ? m_palette.orange : m_palette.tooltipForeground;
+        bg.setAlphaF(bg.alphaF() * alpha);
+        border.setAlphaF(border.alphaF() * alpha);
+        fg.setAlphaF(fg.alphaF() * alpha);
 
         const QRectF tipRect(tipX, tipY, tipW, tipH);
-        overlay.setBrush(m_palette.overlayBackground);
-        overlay.setPen(QPen(m_shiftHeld ? m_palette.orange : m_palette.overlayBorder, 1.0));
-        overlay.drawRoundedRect(tipRect.adjusted(0.5, 0.5, -0.5, -0.5), btnRadius, btnRadius);
+        const int tipRadius = std::min(6, m_radius);
+        overlay.setBrush(bg);
+        overlay.setPen(QPen(border, 1.0));
+        if (tipRadius > 0)
+            overlay.drawRoundedRect(tipRect.adjusted(0.5, 0.5, -0.5, -0.5), tipRadius, tipRadius);
+        else
+            overlay.drawRect(tipRect.adjusted(0.5, 0.5, -0.5, -0.5));
         overlay.setFont(tipFont);
-        overlay.setPen(m_shiftHeld ? m_palette.orange : m_palette.brightForeground);
+        overlay.setPen(fg);
         overlay.drawText(tipRect, Qt::AlignCenter, tip);
     }
 }
@@ -972,6 +1078,7 @@ bool MarkdownView::eventFilter(QObject *watched, QEvent *event)
                 if (nextHover != m_hoveredCopyFrame) {
                     const bool wasOverButton = (m_hoveredCopyFrame >= 0);
                     m_hoveredCopyFrame = nextHover;
+                    updateCopyHoverState(m_hoveredCopyFrame);
                     if (m_hoveredCopyFrame >= 0)
                         viewport()->setCursor(Qt::PointingHandCursor);
                     else if (wasOverButton)
@@ -1011,8 +1118,11 @@ bool MarkdownView::eventFilter(QObject *watched, QEvent *event)
         } else if (event->type() == QEvent::Leave) {
             if (m_hoveredCopyFrame >= 0) {
                 m_hoveredCopyFrame = -1;
+                updateCopyHoverState(-1);
                 viewport()->setCursor(Qt::IBeamCursor);
                 viewport()->update();
+            } else {
+                updateCopyHoverState(-1);
             }
             if (!m_lastHoveredLink.isEmpty()) {
                 m_lastHoveredLink.clear();
