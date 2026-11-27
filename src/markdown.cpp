@@ -463,13 +463,9 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
 
         QTextBlockFormat bfmt;
         bfmt.setTopMargin(level <= 2 ? 18.0 : 14.0);
-        bfmt.setBottomMargin(level <= 2 ? 10.0 : 6.0);
+        bfmt.setBottomMargin(level <= 2 ? 12.0 : 6.0);
         bfmt.setLineHeight(130.0, QTextBlockFormat::ProportionalHeight);
         bfmt.setHeadingLevel(static_cast<int>(level));
-        if (level == 1) {
-            bfmt.setProperty(BlockRoleProperty, static_cast<int>(MarkdownBlockRole::HeadingDivider));
-            bfmt.setBottomMargin(14.0);
-        }
 
         QColor headingColor = ctx->palette.brightForeground;
         if (level == 6) {
@@ -512,8 +508,8 @@ int onEnterBlock(MD_BLOCKTYPE type, void *detail, void *userdata)
         ctx->removeUnusedEmptyBlockIfNotOnly();
 
         QTextFrameFormat ffmt;
-        ffmt.setTopMargin(8.0);
-        ffmt.setBottomMargin(12.0);
+        ffmt.setTopMargin(16.0);
+        ffmt.setBottomMargin(18.0);
         ffmt.setPadding(12.0);
         ffmt.setBorder(0);
 
