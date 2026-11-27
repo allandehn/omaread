@@ -68,6 +68,8 @@ public:
     static bool isRemoteUrl(const QString &rawTarget);
     static QString decodeEntity(const QString &entity);
     static QString slugifyHeading(const QString &text);
+    static QString resolvedSansFontFamily();
+    static QString resolvedMonoFontFamily();
 
 private:
     const CodeHighlighter *m_highlighter = nullptr;

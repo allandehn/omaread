@@ -432,10 +432,25 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&win));
 
         QCOMPARE(win.emptyState()->isVisible(), true);
+        QVERIFY(win.emptyState()->helpButton() != nullptr);
+        QCOMPARE(win.emptyState()->helpButton()->isVisible(), true);
+        QTest::mouseClick(win.emptyState()->helpButton(), Qt::LeftButton);
+        QCOMPARE(win.shortcutsOverlay()->isVisible(), true);
+        QCOMPARE(win.shortcutsOverlay()->descriptionFontFamily(), MarkdownRenderer::resolvedSansFontFamily());
+        win.handleEscape();
+        QCOMPARE(win.shortcutsOverlay()->isVisible(), false);
+
         win.openFilePicker();
         QCOMPARE(picker.openCalls, 1);
         QCOMPARE(win.emptyState()->isVisible(), false);
         QCOMPARE(win.view()->isVisible(), true);
+
+        // Help overlay scale tracks main view zoom factor.
+        QCOMPARE(win.shortcutsOverlay()->fontScale(), 1.0);
+        win.view()->zoomIn();
+        QCOMPARE(win.shortcutsOverlay()->fontScale(), 1.1);
+        win.view()->resetZoom();
+        QCOMPARE(win.shortcutsOverlay()->fontScale(), 1.0);
 
         // Toggle ? shortcuts overlay and dismiss with Esc.
         win.toggleShortcuts();

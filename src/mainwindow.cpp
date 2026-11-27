@@ -102,6 +102,11 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
         m_toast->showMessage(rawMarkdown ? tr("Copied raw Markdown") : tr("Copied code"));
         layoutOverlays();
     });
+    connect(m_view, &MarkdownView::zoomFactorChanged, this, [this](double factor) {
+        m_shortcutsOverlay->setZoomFactor(factor);
+        layoutOverlays();
+    });
+    connect(m_emptyState, &EmptyStateWidget::helpRequested, this, &MainWindow::toggleShortcuts);
     connect(m_view, &MarkdownView::navigateBackRequested, this, [this] {
         m_doc.goBack(m_view->currentScrollY());
     });
@@ -245,7 +250,10 @@ void MainWindow::toggleShortcuts()
 {
     if (m_shortcutsOverlay->isVisible()) {
         m_shortcutsOverlay->hide();
-        m_view->setFocus();
+        if (m_view->isVisible())
+            m_view->setFocus();
+        else
+            setFocus();
     } else {
         m_shortcutsOverlay->show();
         m_shortcutsOverlay->raise();
@@ -257,7 +265,10 @@ void MainWindow::handleEscape()
 {
     if (m_shortcutsOverlay->isVisible()) {
         m_shortcutsOverlay->hide();
-        m_view->setFocus();
+        if (m_view->isVisible())
+            m_view->setFocus();
+        else
+            setFocus();
         return;
     }
     if (m_findPill->isVisible()) {
@@ -460,7 +471,7 @@ void MainWindow::applyTheme()
     const int r = m_theme.radius();
 
     m_view->setThemeState(p, r);
-    m_emptyState->applyTheme(p);
+    m_emptyState->applyTheme(p, r);
     m_findPill->applyTheme(p, r);
     m_shortcutsOverlay->applyTheme(p, r);
     m_linkPreview->applyTheme(p, r);

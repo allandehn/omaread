@@ -96,6 +96,7 @@ signals:
     void linkActivatedUrl(const QUrl &url);
     void searchMatchesChanged(int currentOneBased, int totalCount);
     void codeCopied(bool rawMarkdown);
+    void zoomFactorChanged(double factor);
     void navigateBackRequested();
     void navigateForwardRequested();
 

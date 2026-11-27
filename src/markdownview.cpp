@@ -456,6 +456,7 @@ void MarkdownView::zoomIn()
         return;
     m_zoomFactor = next;
     rebuildDocument(true, -1);
+    emit zoomFactorChanged(m_zoomFactor);
 }
 
 void MarkdownView::zoomOut()
@@ -465,6 +466,7 @@ void MarkdownView::zoomOut()
         return;
     m_zoomFactor = next;
     rebuildDocument(true, -1);
+    emit zoomFactorChanged(m_zoomFactor);
 }
 
 void MarkdownView::resetZoom()
@@ -473,6 +475,7 @@ void MarkdownView::resetZoom()
         return;
     m_zoomFactor = 1.0;
     rebuildDocument(true, -1);
+    emit zoomFactorChanged(m_zoomFactor);
 }
 
 void MarkdownView::setSearchQuery(const QString &query)

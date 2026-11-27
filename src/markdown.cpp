@@ -67,29 +67,9 @@ QString attrToString(const MD_ATTRIBUTE &attr)
 QFont chooseSansFont(const MarkdownRenderOptions &opts, double pointSize)
 {
     QFont font;
-    if (!opts.sansFontFamily.isEmpty()) {
-        font.setFamily(opts.sansFontFamily);
-    } else {
-        // Pick an explicit proportional sans-serif so desktop configurations
-        // that map GeneralFont to a monospace font don't turn prose into mono.
-        static const QString resolvedFamily = []() -> QString {
-            const QStringList available = QFontDatabase::families();
-            static const char *const kPreferred[] = {
-                "Adwaita Sans",
-                "Inter",
-                "Noto Sans",
-                "Liberation Sans",
-                "DejaVu Sans",
-            };
-            for (const char *candidate : kPreferred) {
-                const QString name = QString::fromLatin1(candidate);
-                if (available.contains(name, Qt::CaseInsensitive))
-                    return name;
-            }
-            return {};
-        }();
-        font.setFamily(resolvedFamily.isEmpty() ? QStringLiteral("sans-serif") : resolvedFamily);
-    }
+    font.setFamily(!opts.sansFontFamily.isEmpty()
+                       ? opts.sansFontFamily
+                       : MarkdownRenderer::resolvedSansFontFamily());
     font.setStyleHint(QFont::SansSerif);
     font.setPointSizeF(pointSize);
     return font;
@@ -1162,6 +1142,35 @@ QString MarkdownRenderer::slugifyHeading(const QString &text)
             slug += QLatin1Char('-');
     }
     return slug;
+}
+
+QString MarkdownRenderer::resolvedSansFontFamily()
+{
+    // Pick an explicit proportional sans-serif so desktop configurations
+    // that map GeneralFont to a monospace font don't turn prose into mono.
+    static const QString resolvedFamily = []() -> QString {
+        const QStringList available = QFontDatabase::families();
+        static const char *const kPreferred[] = {
+            "Adwaita Sans",
+            "Inter",
+            "Noto Sans",
+            "Liberation Sans",
+            "DejaVu Sans",
+        };
+        for (const char *candidate : kPreferred) {
+            const QString name = QString::fromLatin1(candidate);
+            if (available.contains(name, Qt::CaseInsensitive))
+                return name;
+        }
+        return {};
+    }();
+    return resolvedFamily.isEmpty() ? QStringLiteral("sans-serif") : resolvedFamily;
+}
+
+QString MarkdownRenderer::resolvedMonoFontFamily()
+{
+    static const QString resolvedFamily = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+    return resolvedFamily;
 }
 
 RenderedDocument MarkdownRenderer::render(const QString &markdown, const ThemePalette &palette,

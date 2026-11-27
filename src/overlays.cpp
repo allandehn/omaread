@@ -1,14 +1,52 @@
 #include "overlays.h"
 
+#include "markdown.h"
+
 #include <QEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
+#include <QResizeEvent>
+#include <QSvgRenderer>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
+
+namespace {
+
+QIcon renderHelpSvgIcon(const QColor &stroke)
+{
+    const QByteArray svg = QStringLiteral(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
+        "stroke='%1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'>"
+        "<circle cx='12' cy='12' r='9.5'/>"
+        "<path d='M9.4 9.2a2.7 2.7 0 0 1 5.2.9c0 1.8-2.6 2.2-2.6 3.9'/>"
+        "<circle cx='12' cy='17.3' r='0.8' fill='%1' stroke='none'/>"
+        "</svg>")
+                               .arg(stroke.name())
+                               .toUtf8();
+
+    QPixmap pixmap(40, 40);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    QSvgRenderer renderer(svg);
+    renderer.render(&painter, QRectF(0, 0, 40, 40));
+    pixmap.setDevicePixelRatio(2.0);
+    return QIcon(pixmap);
+}
+
+QString qssFontFamily(const QString &family)
+{
+    QString escaped = family;
+    escaped.replace(QLatin1Char('\''), QLatin1String("\\'"));
+    return escaped;
+}
+
+} // namespace
 
 FindPill::FindPill(QWidget *parent)
     : QFrame(parent),
@@ -258,11 +296,51 @@ void ShortcutsOverlay::retranslate()
     m_card->adjustSize();
 }
 
+void ShortcutsOverlay::setZoomFactor(double zoomFactor)
+{
+    if (qFuzzyCompare(m_zoomFactor, zoomFactor))
+        return;
+    m_zoomFactor = zoomFactor;
+    applyTheme(m_palette, m_radius);
+}
+
+double ShortcutsOverlay::fontScale() const
+{
+    return std::clamp(m_zoomFactor, 0.85, 1.4);
+}
+
+QString ShortcutsOverlay::descriptionFontFamily() const
+{
+    return m_rows.isEmpty() ? QString() : m_rows.first().descLabel->font().family();
+}
+
 void ShortcutsOverlay::applyTheme(const ThemePalette &palette, int radius)
 {
     m_palette = palette;
+    m_radius = radius;
     const int cardRadius = std::min(6, radius);
     const int keyRadius = std::min(4, radius);
+    const double scale = fontScale();
+    const QString sansFamily = MarkdownRenderer::resolvedSansFontFamily();
+    const QString monoFamily = MarkdownRenderer::resolvedMonoFontFamily();
+
+    QFont titleFont(sansFamily);
+    titleFont.setPointSizeF(13.5 * scale);
+    titleFont.setWeight(QFont::DemiBold);
+    m_titleLabel->setFont(titleFont);
+
+    QFont keyFont(monoFamily);
+    keyFont.setPointSizeF(10.5 * scale);
+
+    QFont descFont(sansFamily);
+    descFont.setPointSizeF(11.5 * scale);
+
+    for (const RowWidgets &row : m_rows) {
+        row.keyLabel->setFont(keyFont);
+        row.descLabel->setFont(descFont);
+    }
+
+    m_card->setMaximumWidth(static_cast<int>(std::lround(560.0 * scale)));
     m_card->setStyleSheet(
         QStringLiteral(
             "#ShortcutsCard {"
@@ -272,29 +350,37 @@ void ShortcutsOverlay::applyTheme(const ThemePalette &palette, int radius)
             "}"
             "#ShortcutsTitle {"
             "  color: %4;"
-            "  font-size: 15px;"
+            "  font-family: '%5';"
+            "  font-size: %6pt;"
             "  font-weight: 600;"
             "}"
             "#ShortcutKey {"
-            "  background-color: %5;"
-            "  color: %6;"
-            "  border-radius: %7px;"
+            "  background-color: %7;"
+            "  color: %8;"
+            "  border-radius: %9px;"
             "  padding: 2px 8px;"
-            "  font-family: monospace;"
-            "  font-size: 12px;"
+            "  font-family: '%10';"
+            "  font-size: %11pt;"
             "}"
             "#ShortcutDesc {"
-            "  color: %8;"
-            "  font-size: 13px;"
+            "  color: %12;"
+            "  font-family: '%5';"
+            "  font-size: %13pt;"
             "}")
             .arg(palette.overlayBackground.name(QColor::HexArgb),
                  palette.overlayBorder.name(),
                  QString::number(cardRadius),
                  palette.brightForeground.name(),
+                 qssFontFamily(sansFamily),
+                 QString::number(13.5 * scale, 'f', 1),
                  palette.inlineCodeBackground.name(),
                  palette.accent.name(),
                  QString::number(keyRadius),
-                 palette.foreground.name()));
+                 qssFontFamily(monoFamily),
+                 QString::number(10.5 * scale, 'f', 1),
+                 palette.foreground.name(),
+                 QString::number(11.5 * scale, 'f', 1)));
+    m_card->adjustSize();
     update();
 }
 
@@ -413,22 +499,68 @@ EmptyStateWidget::EmptyStateWidget(QWidget *parent)
     layout->addWidget(m_titleLabel);
     layout->addWidget(m_hintLabel);
 
+    m_helpButton = new QPushButton(this);
+    m_helpButton->setObjectName(QStringLiteral("EmptyHelpButton"));
+    m_helpButton->setFixedSize(34, 34);
+    m_helpButton->setIconSize(QSize(20, 20));
+    m_helpButton->setCursor(Qt::PointingHandCursor);
+    m_helpButton->setFocusPolicy(Qt::NoFocus);
+    connect(m_helpButton, &QPushButton::clicked, this, &EmptyStateWidget::helpRequested);
+
     retranslate();
-    applyTheme(Theme::defaultPalette());
+    applyTheme(Theme::defaultPalette(), 0);
+    positionHelpButton();
 }
 
 void EmptyStateWidget::retranslate()
 {
     m_titleLabel->setText(tr("Drop a Markdown file or press Ctrl+O"));
     m_hintLabel->setText(tr("Or pipe Markdown via stdin: cat notes.md | omaread"));
+    m_helpButton->setToolTip(tr("Keyboard Shortcuts") + QStringLiteral(" (?)"));
+    positionHelpButton();
 }
 
-void EmptyStateWidget::applyTheme(const ThemePalette &palette)
+void EmptyStateWidget::resizeEvent(QResizeEvent *event)
 {
+    QWidget::resizeEvent(event);
+    positionHelpButton();
+}
+
+void EmptyStateWidget::positionHelpButton()
+{
+    if (!m_helpButton)
+        return;
+    m_helpButton->move(std::max(16, width() - m_helpButton->width() - 16), 16);
+    m_helpButton->raise();
+}
+
+void EmptyStateWidget::applyTheme(const ThemePalette &palette, int radius)
+{
+    const QString sansFamily = MarkdownRenderer::resolvedSansFontFamily();
+    const QString monoFamily = MarkdownRenderer::resolvedMonoFontFamily();
+    const int btnRadius = std::min(6, std::max(3, radius));
+
     m_titleLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 16px; font-weight: 500;")
-            .arg(palette.foreground.name()));
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 16px; font-weight: 500;")
+            .arg(palette.foreground.name(), qssFontFamily(sansFamily)));
     m_hintLabel->setStyleSheet(
-        QStringLiteral("color: %1; font-size: 13px; font-family: monospace;")
-            .arg(palette.darkForeground.name()));
+        QStringLiteral("color: %1; font-family: '%2'; font-size: 13px;")
+            .arg(palette.darkForeground.name(), qssFontFamily(monoFamily)));
+
+    m_helpButton->setIcon(renderHelpSvgIcon(palette.darkForeground));
+    m_helpButton->setStyleSheet(
+        QStringLiteral(
+            "#EmptyHelpButton {"
+            "  background-color: transparent;"
+            "  border: 1px solid transparent;"
+            "  border-radius: %1px;"
+            "}"
+            "#EmptyHelpButton:hover {"
+            "  background-color: %2;"
+            "  border-color: %3;"
+            "}")
+            .arg(QString::number(btnRadius),
+                 palette.inlineCodeBackground.name(),
+                 palette.border.name()));
+    positionHelpButton();
 }

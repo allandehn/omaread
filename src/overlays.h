@@ -53,7 +53,11 @@ public:
     explicit ShortcutsOverlay(QWidget *parent = nullptr);
 
     void applyTheme(const ThemePalette &palette, int radius);
+    void setZoomFactor(double zoomFactor);
     void retranslate();
+
+    QString descriptionFontFamily() const;
+    double fontScale() const;
 
 signals:
     void closeRequested();
@@ -72,6 +76,8 @@ private:
     QLabel *m_titleLabel = nullptr;
     QVector<RowWidgets> m_rows;
     ThemePalette m_palette;
+    int m_radius = 0;
+    double m_zoomFactor = 1.0;
 };
 
 class LinkPreviewPill : public QLabel {
@@ -103,10 +109,20 @@ class EmptyStateWidget : public QWidget {
 public:
     explicit EmptyStateWidget(QWidget *parent = nullptr);
 
-    void applyTheme(const ThemePalette &palette);
+    void applyTheme(const ThemePalette &palette, int radius = 0);
     void retranslate();
+    QPushButton *helpButton() const { return m_helpButton; }
+
+signals:
+    void helpRequested();
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
+    void positionHelpButton();
+
     QLabel *m_titleLabel = nullptr;
     QLabel *m_hintLabel = nullptr;
+    QPushButton *m_helpButton = nullptr;
 };
