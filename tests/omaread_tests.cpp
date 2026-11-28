@@ -1,11 +1,13 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFontInfo>
 #include <QImage>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QTemporaryDir>
@@ -16,6 +18,7 @@
 #include "document.h"
 #include "filepicker.h"
 #include "highlighter.h"
+#include "launchplan.h"
 #include "mainwindow.h"
 #include "markdown.h"
 #include "markdownview.h"
@@ -768,6 +771,100 @@ private slots:
         QApplication::sendEvent(view->viewport(), &fwdEvent);
         QCOMPARE(win.documentController().displayTitle(), QStringLiteral("Clipboard"));
         QCOMPARE(win.documentController().rawMarkdown(), QStringLiteral("```python\nprint(\"hi\")\n```"));
+    }
+
+    void multiFileLaunchPlanAndDropSpawning()
+    {
+        // CLI multi-target launch plan obeys the 5-window default cap and overrides.
+        const QStringList five{QStringLiteral("1.md"), QStringLiteral("2.md"), QStringLiteral("3.md"),
+                               QStringLiteral("4.md"), QStringLiteral("5.md")};
+        const LaunchPlan fivePlan = planMultiTargetLaunch(five, kDefaultMaxWindows, false, true, true);
+        QCOMPARE(fivePlan.refused, false);
+        QCOMPARE(fivePlan.primaryTarget, QStringLiteral("1.md"));
+        QCOMPARE(fivePlan.siblingArgLists.size(), 4);
+        QCOMPARE(fivePlan.siblingArgLists.at(0),
+                 (QStringList{QStringLiteral("--commonmark"), QStringLiteral("--no-open"),
+                              QStringLiteral("--"), QStringLiteral("2.md")}));
+
+        QStringList six = five;
+        six << QStringLiteral("6.md");
+        const LaunchPlan refusedPlan = planMultiTargetLaunch(six, kDefaultMaxWindows, false, false, false);
+        QCOMPARE(refusedPlan.refused, true);
+        QVERIFY(refusedPlan.errorMessage.contains(QStringLiteral("--all")));
+        QVERIFY(refusedPlan.errorMessage.contains(QStringLiteral("--max-windows")));
+
+        const LaunchPlan allPlan = planMultiTargetLaunch(six, kDefaultMaxWindows, true, false, false);
+        QCOMPARE(allPlan.refused, false);
+        QCOMPARE(allPlan.siblingArgLists.size(), 5);
+
+        const LaunchPlan maxSixPlan = planMultiTargetLaunch(six, 6, false, false, false);
+        QCOMPARE(maxSixPlan.refused, false);
+        QCOMPARE(maxSixPlan.siblingArgLists.size(), 5);
+
+        const LaunchPlan badMaxPlan = planMultiTargetLaunch(five, 0, false, false, false);
+        QCOMPARE(badMaxPlan.refused, true);
+
+        // Drag-and-drop opens the first Markdown file and spawns capped sibling windows.
+        QTemporaryDir dir;
+        QList<QUrl> urls;
+        QStringList filePaths;
+        for (int i = 1; i <= 7; ++i) {
+            const QString p = dir.filePath(QStringLiteral("doc%1.md").arg(i));
+            QVERIFY(writeFileBytes(p, QStringLiteral("# Doc %1\n").arg(i).toUtf8()));
+            filePaths.append(p);
+            urls.append(QUrl::fromLocalFile(p));
+        }
+        const QString nonMdPath = dir.filePath(QStringLiteral("ignored.png"));
+        QVERIFY(writeFileBytes(nonMdPath, "png"));
+
+        QTemporaryDir themeDir;
+        const QString langFile = dir.filePath(QStringLiteral("language"));
+        Theme theme(themeDir.path());
+        Translator translator(langFile, QStringLiteral(":/i18n"));
+        FakeFilePicker picker(QString{});
+        MainWindow win(theme, translator, &picker);
+        win.view()->setHardSoftBreaks(false);
+        win.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&win));
+
+        QVERIFY(win.acceptDrops());
+        QVERIFY(!win.view()->acceptDrops());
+        QVERIFY(!win.view()->viewport()->acceptDrops());
+
+        QVector<QStringList> spawned;
+        win.setSiblingLauncher([&spawned](const QStringList &args) {
+            spawned.append(args);
+            return true;
+        });
+
+        QVERIFY(!win.openDroppedUrls({QUrl::fromLocalFile(nonMdPath)}));
+        QVERIFY(spawned.isEmpty());
+
+        QVERIFY(win.openDroppedUrls({urls.at(0), urls.at(1), urls.at(1), urls.at(2)}));
+        QCOMPARE(win.documentController().filePath(), QFileInfo(filePaths.at(0)).absoluteFilePath());
+        QCOMPARE(spawned.size(), 2);
+        QCOMPARE(spawned.at(0), (QStringList{QStringLiteral("--commonmark"), QStringLiteral("--"), filePaths.at(1)}));
+        QCOMPARE(spawned.at(1), (QStringList{QStringLiteral("--commonmark"), QStringLiteral("--"), filePaths.at(2)}));
+        QVERIFY(!win.noticeOverlay()->isVisible());
+
+        spawned.clear();
+        QVERIFY(win.openDroppedUrls(urls));
+        QCOMPARE(spawned.size(), kDefaultMaxWindows - 1);
+        QCOMPARE(spawned.last().last(), filePaths.at(4));
+        QVERIFY(win.noticeOverlay()->isVisible());
+        QVERIFY(win.noticeOverlay()->titleText().contains(QStringLiteral("5")));
+        QVERIFY(win.noticeOverlay()->titleText().contains(QStringLiteral("7")));
+        QCOMPARE(win.noticeOverlay()->skippedNames(),
+                 (QStringList{QStringLiteral("doc6.md"), QStringLiteral("doc7.md")}));
+
+        win.handleEscape();
+        QVERIFY(!win.noticeOverlay()->isVisible());
+
+        spawned.clear();
+        QVERIFY(win.openDroppedUrls(urls));
+        QVERIFY(win.noticeOverlay()->isVisible());
+        win.noticeOverlay()->okButton()->click();
+        QVERIFY(!win.noticeOverlay()->isVisible());
     }
 };
 

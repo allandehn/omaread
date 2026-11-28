@@ -1,6 +1,7 @@
 // omaread — fast, minimal, chrome-free Omarchy Markdown viewer.
 
 #include "document.h"
+#include "launchplan.h"
 #include "mainwindow.h"
 #include "theme.h"
 #include "translator.h"
@@ -11,6 +12,7 @@
 #include <QFile>
 #include <QIcon>
 #include <QLoggingCategory>
+#include <QProcess>
 
 #include <cstdio>
 #include <cstring>
@@ -48,6 +50,8 @@ QByteArray readCappedStdin(qint64 maxBytes, bool &overflowed)
 int main(int argc, char *argv[])
 {
     for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--") == 0)
+            break;
         if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
             printUsage();
             return 0;
@@ -86,25 +90,58 @@ int main(int argc, char *argv[])
     const QCommandLineOption softWrapsOpt(
         QStringLiteral("soft-wraps"),
         QStringLiteral("Alias for --commonmark"));
+    const QCommandLineOption maxWindowsOpt(
+        QStringLiteral("max-windows"),
+        QStringLiteral("Maximum number of windows to open at once"),
+        QStringLiteral("n"));
+    const QCommandLineOption allOpt(
+        QStringLiteral("all"),
+        QStringLiteral("Open all passed targets without the default cap"));
     parser.addOption(clipboardOpt);
     parser.addOption(noOpenOpt);
     parser.addOption(commonmarkOpt);
     parser.addOption(softWrapsOpt);
+    parser.addOption(maxWindowsOpt);
+    parser.addOption(allOpt);
     parser.addPositionalArgument(QStringLiteral("file"),
-                                 QStringLiteral("Markdown file or directory to open, or '-' for stdin"),
-                                 QStringLiteral("[file|dir]"));
+                                 QStringLiteral("Markdown file(s) or directory to open, or '-' for stdin"),
+                                 QStringLiteral("[file|dir ...]"));
     parser.process(app);
+
+    int maxWindows = kDefaultMaxWindows;
+    if (parser.isSet(maxWindowsOpt)) {
+        bool ok = false;
+        const int parsed = parser.value(maxWindowsOpt).toInt(&ok);
+        if (!ok || parsed < 1) {
+            std::fprintf(stderr, "omaread: invalid --max-windows value: %s\n",
+                         parser.value(maxWindowsOpt).toUtf8().constData());
+            return 1;
+        }
+        maxWindows = parsed;
+    }
+
+    const bool commonmark = parser.isSet(commonmarkOpt) || parser.isSet(softWrapsOpt);
+    const bool noOpen = parser.isSet(noOpenOpt);
+    const QStringList args = parser.positionalArguments();
+    const LaunchPlan plan = planMultiTargetLaunch(
+        args, maxWindows, parser.isSet(allOpt), commonmark, noOpen);
+    if (plan.refused) {
+        std::fprintf(stderr, "%s\n", plan.errorMessage.toUtf8().constData());
+        return 1;
+    }
 
     Translator translator;
     app.installTranslator(&translator);
 
     Theme theme;
     MainWindow window(theme, translator);
-    if (parser.isSet(commonmarkOpt) || parser.isSet(softWrapsOpt))
+    if (commonmark)
         window.view()->setHardSoftBreaks(false);
 
-    const QStringList args = parser.positionalArguments();
-    const QString target = args.isEmpty() ? QString() : args.constFirst();
+    for (const QStringList &childArgs : plan.siblingArgLists)
+        QProcess::startDetached(app.applicationFilePath(), childArgs);
+
+    const QString &target = plan.primaryTarget;
 
     if (target == QLatin1String("-")) {
         bool overflowed = false;
@@ -112,7 +149,7 @@ int main(int argc, char *argv[])
         if (!overflowed)
             window.documentController().loadStdin(data);
     } else if (!target.isEmpty()) {
-        window.openTargetArgument(target, !parser.isSet(noOpenOpt));
+        window.openTargetArgument(target, !noOpen);
     } else if (parser.isSet(clipboardOpt)) {
         window.scheduleOpenFromClipboard();
     } else if (!isatty(STDIN_FILENO)) {

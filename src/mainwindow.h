@@ -7,14 +7,20 @@
 #include "theme.h"
 #include "translator.h"
 
+#include <QList>
 #include <QShortcut>
+#include <QUrl>
 #include <QVector>
 #include <QWidget>
+
+#include <functional>
 
 class MainWindow : public QWidget {
     Q_OBJECT
 
 public:
+    using SiblingLauncher = std::function<bool(const QStringList &)>;
+
     MainWindow(Theme &theme, Translator &translator, FilePicker *filePicker = nullptr,
                QWidget *parent = nullptr);
     ~MainWindow() override;
@@ -23,6 +29,7 @@ public:
     MarkdownView *view() const { return m_view; }
     FindPill *findPill() const { return m_findPill; }
     ShortcutsOverlay *shortcutsOverlay() const { return m_shortcutsOverlay; }
+    NoticeOverlay *noticeOverlay() const { return m_noticeOverlay; }
     EmptyStateWidget *emptyState() const { return m_emptyState; }
 
     void toggleFind();
@@ -35,6 +42,8 @@ public:
     void openTargetArgument(const QString &rawTarget, bool openPickerOnDir = true);
     void setStartDirectory(const QString &dir);
     QString pickerStartDirectory() const;
+    void setSiblingLauncher(SiblingLauncher launcher) { m_siblingLauncher = std::move(launcher); }
+    bool openDroppedUrls(const QList<QUrl> &urls);
 
     static QString resolveFallbackDirectory(const QString &cwd);
 
@@ -52,6 +61,7 @@ private:
     void applyTheme();
     void applyTranslations();
     void layoutOverlays();
+    void dismissNoticeOverlay();
     void updateSingleKeyShortcutsEnabled();
     void onLinkActivated(const QUrl &url);
     void copySelectionOrFocused();
@@ -67,10 +77,12 @@ private:
     EmptyStateWidget *m_emptyState = nullptr;
     FindPill *m_findPill = nullptr;
     ShortcutsOverlay *m_shortcutsOverlay = nullptr;
+    NoticeOverlay *m_noticeOverlay = nullptr;
     LinkPreviewPill *m_linkPreview = nullptr;
     ToastPill *m_toast = nullptr;
 
     QVector<QShortcut *> m_singleKeyShortcuts;
+    SiblingLauncher m_siblingLauncher;
     QString m_startDirectory;
     bool m_destroying = false;
     bool m_pendingClipboardOpen = false;

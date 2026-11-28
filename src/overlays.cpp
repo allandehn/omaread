@@ -400,6 +400,257 @@ void ShortcutsOverlay::mousePressEvent(QMouseEvent *event)
         QWidget::mousePressEvent(event);
 }
 
+NoticeOverlay::NoticeOverlay(QWidget *parent)
+    : QWidget(parent),
+      m_palette(Theme::defaultPalette())
+{
+    auto *outer = new QVBoxLayout(this);
+    outer->setAlignment(Qt::AlignCenter);
+    outer->setContentsMargins(24, 24, 24, 24);
+
+    m_card = new QFrame(this);
+    m_card->setObjectName(QStringLiteral("NoticeCard"));
+    m_card->setMaximumWidth(460);
+
+    auto *cardLayout = new QVBoxLayout(m_card);
+    cardLayout->setContentsMargins(24, 20, 24, 18);
+    cardLayout->setSpacing(12);
+
+    m_titleLabel = new QLabel(m_card);
+    m_titleLabel->setObjectName(QStringLiteral("NoticeTitle"));
+    m_titleLabel->setWordWrap(true);
+    cardLayout->addWidget(m_titleLabel);
+
+    m_bodyLabel = new QLabel(m_card);
+    m_bodyLabel->setObjectName(QStringLiteral("NoticeBody"));
+    m_bodyLabel->setWordWrap(true);
+    cardLayout->addWidget(m_bodyLabel);
+
+    m_listLabel = new QLabel(m_card);
+    m_listLabel->setObjectName(QStringLiteral("NoticeList"));
+    m_listLabel->setWordWrap(true);
+    m_listLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    cardLayout->addWidget(m_listLabel);
+
+    auto *footer = new QHBoxLayout();
+    footer->setContentsMargins(0, 4, 0, 0);
+    footer->setSpacing(12);
+
+    m_hintLabel = new QLabel(m_card);
+    m_hintLabel->setObjectName(QStringLiteral("NoticeHint"));
+    footer->addWidget(m_hintLabel);
+    footer->addStretch();
+
+    m_okButton = new QPushButton(m_card);
+    m_okButton->setObjectName(QStringLiteral("NoticeOkButton"));
+    m_okButton->setCursor(Qt::PointingHandCursor);
+    m_okButton->setAutoDefault(true);
+    m_okButton->setDefault(true);
+    footer->addWidget(m_okButton);
+
+    cardLayout->addLayout(footer);
+    outer->addWidget(m_card);
+
+    connect(m_okButton, &QPushButton::clicked, this, &NoticeOverlay::closeRequested);
+
+    retranslate();
+    applyTheme(m_palette, 0);
+    hide();
+}
+
+QString NoticeOverlay::titleText() const
+{
+    return m_titleLabel->text();
+}
+
+double NoticeOverlay::fontScale() const
+{
+    return std::clamp(m_zoomFactor, 0.85, 1.4);
+}
+
+void NoticeOverlay::setZoomFactor(double zoomFactor)
+{
+    if (qFuzzyCompare(m_zoomFactor, zoomFactor))
+        return;
+    m_zoomFactor = zoomFactor;
+    applyTheme(m_palette, m_radius);
+}
+
+void NoticeOverlay::showDropLimitNotice(int openedCount, int totalCount, const QStringList &skippedNames)
+{
+    m_openedCount = openedCount;
+    m_totalCount = totalCount;
+    m_skippedNames = skippedNames;
+    refreshText();
+    applyTheme(m_palette, m_radius);
+    show();
+    raise();
+    m_okButton->setFocus();
+}
+
+void NoticeOverlay::retranslate()
+{
+    refreshText();
+}
+
+void NoticeOverlay::refreshText()
+{
+    m_hintLabel->setText(tr("Esc to dismiss"));
+    m_okButton->setText(tr("OK"));
+
+    if (m_totalCount <= 0) {
+        m_titleLabel->clear();
+        m_bodyLabel->clear();
+        m_listLabel->clear();
+        m_card->adjustSize();
+        return;
+    }
+
+    m_titleLabel->setText(tr("Opened %1 of %2 files").arg(m_openedCount).arg(m_totalCount));
+    m_bodyLabel->setText(tr("Up to %1 files can be opened at once. Not opened:").arg(m_openedCount));
+
+    constexpr int kMaxListed = 6;
+    QStringList lines;
+    const int listed = std::min<int>(m_skippedNames.size(), kMaxListed);
+    for (int i = 0; i < listed; ++i)
+        lines.append(m_skippedNames.at(i));
+    if (m_skippedNames.size() > kMaxListed)
+        lines.append(tr("and %1 more").arg(m_skippedNames.size() - kMaxListed));
+
+    m_listLabel->setText(lines.join(QLatin1Char('\n')));
+    m_listLabel->setVisible(!lines.isEmpty());
+    m_card->adjustSize();
+}
+
+void NoticeOverlay::applyTheme(const ThemePalette &palette, int radius)
+{
+    m_palette = palette;
+    m_radius = radius;
+    const int cardRadius = std::min(6, radius);
+    const int btnRadius = std::min(4, radius);
+    const double scale = fontScale();
+    const QString sansFamily = MarkdownRenderer::resolvedSansFontFamily();
+    const QString monoFamily = MarkdownRenderer::resolvedMonoFontFamily();
+
+    QFont titleFont(sansFamily);
+    titleFont.setPointSizeF(13.5 * scale);
+    titleFont.setWeight(QFont::DemiBold);
+    m_titleLabel->setFont(titleFont);
+
+    QFont bodyFont(sansFamily);
+    bodyFont.setPointSizeF(11.0 * scale);
+    m_bodyLabel->setFont(bodyFont);
+
+    QFont listFont(monoFamily);
+    listFont.setPointSizeF(10.5 * scale);
+    m_listLabel->setFont(listFont);
+
+    QFont hintFont(sansFamily);
+    hintFont.setPointSizeF(10.0 * scale);
+    m_hintLabel->setFont(hintFont);
+
+    QFont okFont(sansFamily);
+    okFont.setPointSizeF(11.0 * scale);
+    okFont.setWeight(QFont::DemiBold);
+    m_okButton->setFont(okFont);
+
+    QColor hoverBg = palette.inlineCodeBackground;
+    hoverBg = palette.isDark ? hoverBg.lighter(120) : hoverBg.darker(106);
+
+    m_card->setMaximumWidth(static_cast<int>(std::lround(460.0 * scale)));
+    m_card->setStyleSheet(
+        QStringLiteral(
+            "#NoticeCard {"
+            "  background-color: %1;"
+            "  border: 1px solid %2;"
+            "  border-radius: %3px;"
+            "}"
+            "#NoticeTitle {"
+            "  color: %4;"
+            "  font-family: '%5';"
+            "  font-size: %6pt;"
+            "  font-weight: 600;"
+            "}"
+            "#NoticeBody {"
+            "  color: %7;"
+            "  font-family: '%5';"
+            "  font-size: %8pt;"
+            "}"
+            "#NoticeList {"
+            "  background-color: %9;"
+            "  color: %7;"
+            "  border-radius: %10px;"
+            "  padding: 8px 12px;"
+            "  font-family: '%11';"
+            "  font-size: %12pt;"
+            "}"
+            "#NoticeHint {"
+            "  color: %13;"
+            "  font-family: '%5';"
+            "  font-size: %14pt;"
+            "}"
+            "#NoticeOkButton {"
+            "  background-color: %9;"
+            "  color: %15;"
+            "  border: 1px solid %2;"
+            "  border-radius: %10px;"
+            "  padding: 6px 18px;"
+            "  font-family: '%5';"
+            "  font-size: %8pt;"
+            "  font-weight: 600;"
+            "}"
+            "#NoticeOkButton:hover, #NoticeOkButton:focus {"
+            "  background-color: %16;"
+            "  border-color: %17;"
+            "}")
+            .arg(palette.overlayBackground.name(QColor::HexArgb),
+                 palette.overlayBorder.name(),
+                 QString::number(cardRadius),
+                 palette.orange.name(),
+                 qssFontFamily(sansFamily),
+                 QString::number(13.5 * scale, 'f', 1),
+                 palette.foreground.name(),
+                 QString::number(11.0 * scale, 'f', 1),
+                 palette.inlineCodeBackground.name(),
+                 QString::number(btnRadius),
+                 qssFontFamily(monoFamily),
+                 QString::number(10.5 * scale, 'f', 1),
+                 palette.darkForeground.name(),
+                 QString::number(10.0 * scale, 'f', 1),
+                 palette.brightForeground.name(),
+                 hoverBg.name(),
+                 palette.accent.name()));
+    m_card->adjustSize();
+    update();
+}
+
+void NoticeOverlay::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    QColor scrim = m_palette.isDark ? QColor(0, 0, 0, 128) : QColor(0, 0, 0, 72);
+    p.fillRect(rect(), scrim);
+}
+
+void NoticeOverlay::mousePressEvent(QMouseEvent *event)
+{
+    if (!m_card->geometry().contains(event->pos()))
+        emit closeRequested();
+    else
+        QWidget::mousePressEvent(event);
+}
+
+void NoticeOverlay::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape
+        || event->key() == Qt::Key_Return
+        || event->key() == Qt::Key_Enter) {
+        emit closeRequested();
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
 LinkPreviewPill::LinkPreviewPill(QWidget *parent)
     : QLabel(parent)
 {

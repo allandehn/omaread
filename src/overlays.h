@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantAnimation>
 #include <QVector>
@@ -79,6 +80,47 @@ private:
     ThemePalette m_palette;
     int m_radius = 0;
     double m_zoomFactor = 1.0;
+};
+
+class NoticeOverlay : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit NoticeOverlay(QWidget *parent = nullptr);
+
+    void applyTheme(const ThemePalette &palette, int radius);
+    void setZoomFactor(double zoomFactor);
+    void retranslate();
+    void showDropLimitNotice(int openedCount, int totalCount, const QStringList &skippedNames);
+
+    QString titleText() const;
+    QStringList skippedNames() const { return m_skippedNames; }
+    QPushButton *okButton() const { return m_okButton; }
+
+signals:
+    void closeRequested();
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    double fontScale() const;
+    void refreshText();
+
+    QFrame *m_card = nullptr;
+    QLabel *m_titleLabel = nullptr;
+    QLabel *m_bodyLabel = nullptr;
+    QLabel *m_listLabel = nullptr;
+    QLabel *m_hintLabel = nullptr;
+    QPushButton *m_okButton = nullptr;
+    ThemePalette m_palette;
+    int m_radius = 0;
+    double m_zoomFactor = 1.0;
+    int m_openedCount = 0;
+    int m_totalCount = 0;
+    QStringList m_skippedNames;
 };
 
 class LinkPreviewPill : public QLabel {

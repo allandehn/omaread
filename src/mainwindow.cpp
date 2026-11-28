@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "launchplan.h"
 #include "portalfilepicker.h"
 
 #include <QApplication>
@@ -14,6 +15,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProcess>
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QTimer>
@@ -53,6 +55,8 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
     rootLayout->setSpacing(0);
 
     m_view = new MarkdownView(this);
+    m_view->setAcceptDrops(false);
+    m_view->viewport()->setAcceptDrops(false);
     m_emptyState = new EmptyStateWidget(this);
     rootLayout->addWidget(m_view);
     rootLayout->addWidget(m_emptyState);
@@ -60,6 +64,7 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
 
     m_findPill = new FindPill(this);
     m_shortcutsOverlay = new ShortcutsOverlay(this);
+    m_noticeOverlay = new NoticeOverlay(this);
     m_linkPreview = new LinkPreviewPill(this);
     m_toast = new ToastPill(this);
 
@@ -115,6 +120,7 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
     });
     connect(m_view, &MarkdownView::zoomFactorChanged, this, [this](double factor) {
         m_shortcutsOverlay->setZoomFactor(factor);
+        m_noticeOverlay->setZoomFactor(factor);
         layoutOverlays();
     });
     connect(m_emptyState, &EmptyStateWidget::helpRequested, this, &MainWindow::toggleShortcuts);
@@ -144,6 +150,7 @@ MainWindow::MainWindow(Theme &theme, Translator &translator, FilePicker *filePic
         m_shortcutsOverlay->hide();
         m_view->setFocus();
     });
+    connect(m_noticeOverlay, &NoticeOverlay::closeRequested, this, &MainWindow::dismissNoticeOverlay);
 
     connect(m_filePicker, &FilePicker::fileSelected, this, [this](const QString &path) {
         m_doc.loadFile(path, m_view->currentScrollY(), true);
@@ -169,6 +176,8 @@ MainWindow::~MainWindow()
         m_view->disconnect(this);
     if (m_shortcutsOverlay)
         m_shortcutsOverlay->disconnect(this);
+    if (m_noticeOverlay)
+        m_noticeOverlay->disconnect(this);
     m_doc.disconnect(this);
 }
 
@@ -237,15 +246,30 @@ void MainWindow::updateSingleKeyShortcutsEnabled()
 {
     if (m_destroying)
         return;
-    const bool enable = !m_findPill->hasInputFocus();
+    const bool enable = !m_findPill->hasInputFocus()
+                     && (!m_noticeOverlay || !m_noticeOverlay->isVisible());
     for (QShortcut *sc : m_singleKeyShortcuts)
         sc->setEnabled(enable);
+}
+
+void MainWindow::dismissNoticeOverlay()
+{
+    if (!m_noticeOverlay)
+        return;
+    m_noticeOverlay->hide();
+    if (m_view->isVisible())
+        m_view->setFocus();
+    else
+        setFocus();
+    updateSingleKeyShortcutsEnabled();
 }
 
 void MainWindow::toggleFind()
 {
     if (!m_doc.hasDocument())
         return;
+    if (m_noticeOverlay->isVisible())
+        m_noticeOverlay->hide();
     if (m_shortcutsOverlay->isVisible())
         m_shortcutsOverlay->hide();
     if (m_findPill->isVisible() && m_findPill->hasInputFocus()) {
@@ -261,6 +285,10 @@ void MainWindow::toggleFind()
 
 void MainWindow::toggleShortcuts()
 {
+    if (m_noticeOverlay->isVisible()) {
+        m_noticeOverlay->hide();
+        updateSingleKeyShortcutsEnabled();
+    }
     if (m_shortcutsOverlay->isVisible()) {
         m_shortcutsOverlay->hide();
         if (m_view->isVisible())
@@ -276,6 +304,10 @@ void MainWindow::toggleShortcuts()
 
 void MainWindow::handleEscape()
 {
+    if (m_noticeOverlay->isVisible()) {
+        dismissNoticeOverlay();
+        return;
+    }
     if (m_shortcutsOverlay->isVisible()) {
         m_shortcutsOverlay->hide();
         if (m_view->isVisible())
@@ -487,6 +519,7 @@ void MainWindow::applyTheme()
     m_emptyState->applyTheme(p, r);
     m_findPill->applyTheme(p, r);
     m_shortcutsOverlay->applyTheme(p, r);
+    m_noticeOverlay->applyTheme(p, r);
     m_linkPreview->applyTheme(p, r);
     m_toast->applyTheme(p, r);
     layoutOverlays();
@@ -498,6 +531,7 @@ void MainWindow::applyTranslations()
     m_emptyState->retranslate();
     m_findPill->retranslate();
     m_shortcutsOverlay->retranslate();
+    m_noticeOverlay->retranslate();
     m_view->setCopyHoverStrings(tr("Copy text"), tr("Copy raw Markdown"));
     layoutOverlays();
 }
@@ -505,6 +539,7 @@ void MainWindow::applyTranslations()
 void MainWindow::layoutOverlays()
 {
     m_shortcutsOverlay->setGeometry(rect());
+    m_noticeOverlay->setGeometry(rect());
 
     const int margin = 16;
     const bool rtl = (layoutDirection() == Qt::RightToLeft);
@@ -580,14 +615,58 @@ void MainWindow::dragEnterEvent(QDragEnterEvent *event)
     event->ignore();
 }
 
+bool MainWindow::openDroppedUrls(const QList<QUrl> &urls)
+{
+    QStringList files;
+    for (const QUrl &url : urls) {
+        if (!isMarkdownFileUrl(url))
+            continue;
+        const QString path = url.toLocalFile();
+        if (!files.contains(path))
+            files.append(path);
+    }
+
+    if (files.isEmpty())
+        return false;
+
+    m_doc.loadFile(files.constFirst(), m_view->currentScrollY(), true);
+
+    const int openCount = std::min<int>(files.size(), kDefaultMaxWindows);
+    const bool commonmark = !m_view->hardSoftBreaks();
+    for (int i = 1; i < openCount; ++i) {
+        QStringList childArgs;
+        if (commonmark)
+            childArgs << QStringLiteral("--commonmark");
+        childArgs << QStringLiteral("--") << files.at(i);
+        if (m_siblingLauncher)
+            m_siblingLauncher(childArgs);
+        else
+            QProcess::startDetached(QCoreApplication::applicationFilePath(), childArgs);
+    }
+
+    if (files.size() > kDefaultMaxWindows) {
+        QStringList skippedNames;
+        skippedNames.reserve(files.size() - openCount);
+        for (int i = openCount; i < files.size(); ++i)
+            skippedNames.append(QFileInfo(files.at(i)).fileName());
+        if (m_shortcutsOverlay->isVisible())
+            m_shortcutsOverlay->hide();
+        m_noticeOverlay->showDropLimitNotice(openCount, files.size(), skippedNames);
+        layoutOverlays();
+        updateSingleKeyShortcutsEnabled();
+    } else if (m_noticeOverlay->isVisible()) {
+        dismissNoticeOverlay();
+    }
+
+    return true;
+}
+
 void MainWindow::dropEvent(QDropEvent *event)
 {
-    for (const QUrl &url : event->mimeData()->urls()) {
-        if (isMarkdownFileUrl(url)) {
-            m_doc.loadFile(url.toLocalFile(), m_view->currentScrollY(), true);
-            event->acceptProposedAction();
-            return;
-        }
+    if (!event->mimeData()->hasUrls() || !openDroppedUrls(event->mimeData()->urls())) {
+        event->ignore();
+        return;
     }
-    event->ignore();
+
+    event->acceptProposedAction();
 }

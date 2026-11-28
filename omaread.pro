@@ -15,6 +15,7 @@ HEADERS += \
     src/document.h \
     src/filepicker.h \
     src/highlighter.h \
+    src/launchplan.h \
     src/mainwindow.h \
     src/markdown.h \
     src/markdownview.h \
