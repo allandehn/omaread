@@ -6,12 +6,13 @@ A fast, minimal, read-only Markdown viewer built for [Omarchy](https://omarchy.o
 
 ## Highlights
 
-- **Zero chrome, centered column:** Plain themed canvas with a ~760px centered reading column, generous breathing room, and mouse/wheel forwarding across the margins.
+- **Zero chrome, centered column:** Plain themed canvas with a ~760px centered reading column, generous breathing room, mouse/wheel forwarding across the margins, and an auto-fading scrollbar.
 - **Native speed & low footprint:** Written in C++17 with Qt6 Widgets, `md4c`, and KDE Frameworks `KSyntaxHighlighting` — no QML/JavaScript engine, no Chromium/WebEngine.
-- **Live Omarchy integration:** Watches `~/.local/state/omarchy/current/theme/colors.toml`, `hyprctl` window rounding, and `~/.config/omarchy/language` for live theme, corner, and language updates.
+- **Live Omarchy integration:** Watches `~/.local/state/omarchy/current/theme/colors.toml`, `~/.local/state/omarchy/current/theme/shell.toml`, `hyprctl` window rounding, and `~/.config/omarchy/language` for live theme, tooltip, corner, and language updates.
 - **Live file reload:** Watches both the opened file and its parent directory to catch atomic editor/agent saves while preserving scroll position.
 - **Hardened renderer:** Parses Markdown directly via `md4c` callbacks into `QTextDocument` with raw HTML stripped, remote image loading blocked, local image dimensions/paths validated, and link schemes strictly allowlisted.
-- **First-class copy & find:** Drag-select cleanly across headings, prose, lists, tables, and code blocks (`Ctrl+C`), copy the full raw Markdown (`Ctrl+Shift+C`), or search in-document (`/`).
+- **First-class copy & find:** Drag-select cleanly across headings, prose, lists, tables, and code blocks (`Ctrl+C`), copy any code block with its always-visible copy icon (`Click` for code, `Shift+Click` for fenced raw Markdown), copy the full document source (`Ctrl+Shift+C`), or search in-document (`/`).
+- **Start screen & multi-file windows:** Launches cleanly to an interactive start screen (also reachable as screen 0 in history), and opens multiple passed or dropped files as separate windows — capped at 5 by default (override CLI launches with `--max-windows <n>` or `--all`, and see skipped filenames in a dismissible overlay on large drops).
 
 ## Keyboard Shortcuts
 
@@ -22,13 +23,14 @@ A fast, minimal, read-only Markdown viewer built for [Omarchy](https://omarchy.o
 | `g` / `Home`, `G` / `End` | Jump to top / bottom |
 | `/` or `Ctrl+F` | Toggle floating find pill (`Enter` / `Shift+Enter` next/prev) |
 | `Ctrl+C` | Copy clean selected text |
+| Code block icon / `Shift+Click` | Copy code block / copy fenced raw Markdown |
 | `Ctrl+Shift+C` | Copy full raw Markdown source |
 | `Ctrl+V` (`Super+V`) | Open Markdown file path or raw Markdown from clipboard |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom font sizes in / out / reset (keeps 760px column width) |
 | `Ctrl+O` | Open Markdown file (`xdg-desktop-portal`) |
-| `Alt+Left` / `Backspace`, `Alt+Right` | Link history back / forward |
+| `Alt+Left` / `Backspace` / Mouse Back, `Alt+Right` / Mouse Forward | Navigate history (back to start screen and forward) |
 | `?` | Toggle keyboard shortcuts overlay |
-| `Esc` | Dismiss active overlay (`?` or `/`), or quit |
+| `Esc` | Dismiss active overlay (`?`, `/`, or notice), or quit |
 | `q` | Quit immediately |
 
 ## Languages
@@ -55,10 +57,12 @@ Usage:
 
 ```sh
 omaread README.md
-omaread ~/Notes              # Open file picker directly in ~/Notes
-omaread ~/Notes --no-open    # Start in ~/Notes without opening picker immediately
-omaread --clipboard          # Open file path or Markdown from clipboard (Super+V / Ctrl+V)
-omaread --commonmark doc.md  # Collapse single newlines instead of hard breaks
+omaread a.md b.md c.md        # Open up to 5 windows (override with --max-windows <n> or --all)
+omaread --max-windows 8 *.md   # Raise the multi-window cap for a single launch
+omaread ~/Notes                # Open file picker directly in ~/Notes
+omaread ~/Notes --no-open      # Start in ~/Notes without opening picker immediately
+omaread --clipboard            # Open file path or Markdown from clipboard (Super+V / Ctrl+V)
+omaread --commonmark doc.md    # Collapse single newlines instead of hard breaks (--soft-wraps)
 cat notes.md | omaread
 omaread -
 ```
